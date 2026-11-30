@@ -16,6 +16,8 @@ import {
 } from '@dnd-kit/core';
 import {
   IconAlertTriangle,
+  IconArrowDown,
+  IconArrowUp,
   IconChevronDown,
   IconChevronRight,
   IconDots,
@@ -113,6 +115,41 @@ export function CategoryTreeManager({ categories }: CategoryTreeManagerProps) {
     }
   };
 
+  const reorderCategory = async (category: Category, direction: -1 | 1) => {
+    const siblings = childrenOf(category.parent_id);
+    const currentIndex = siblings.findIndex((c) => c.id === category.id);
+    const targetIndex = currentIndex + direction;
+    if (targetIndex < 0 || targetIndex >= siblings.length) return;
+
+    const newSiblings = [...siblings];
+    const [moved] = newSiblings.splice(currentIndex, 1);
+    newSiblings.splice(targetIndex, 0, moved);
+
+    const updates = newSiblings.map((c, idx) => ({
+      id: c.id,
+      sort_order: idx * 10,
+    }));
+
+    setTree((prev) =>
+      prev.map((c) => {
+        const found = updates.find((u) => u.id === c.id);
+        return found ? { ...c, sort_order: found.sort_order } : c;
+      }),
+    );
+
+    const supabase = createClient();
+    try {
+      await Promise.all(
+        updates.map((u) =>
+          supabase.from('pb_categories').update({ sort_order: u.sort_order }).eq('id', u.id),
+        ),
+      );
+      toast.success(`${category.name} reordered`);
+    } catch (err) {
+      toast.error('Failed to update category order');
+    }
+  };
+
   const onDragEnd = async (event: DragEndEvent) => {
     setActiveId(null);
     const { active, over } = event;
@@ -123,32 +160,94 @@ export function CategoryTreeManager({ categories }: CategoryTreeManagerProps) {
 
     if (draggedId === overId) return;
 
-    // Dropping onto a node makes it the new parent; dropping onto the root
-    // area clears the parent.
-    const newParentId = overId === 'root' ? null : overId;
     const dragged = tree.find((c) => c.id === draggedId);
     if (!dragged) return;
 
+    const supabase = createClient();
+
+    // 1. Dropping onto root zone: Move to top level
+    if (overId === 'root') {
+      const topSiblings = tree.filter((c) => c.parent_id === null && c.id !== draggedId);
+      const newSortOrder = (topSiblings.length > 0 ? Math.max(...topSiblings.map((c) => c.sort_order ?? 0)) : 0) + 10;
+
+      const { error } = await supabase
+        .from('pb_categories')
+        .update({ parent_id: null, sort_order: newSortOrder })
+        .eq('id', draggedId);
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setTree((prev) =>
+        prev.map((c) => (c.id === draggedId ? { ...c, parent_id: null, sort_order: newSortOrder } : c)),
+      );
+      toast.success(`${dragged.name} moved to top level`);
+      return;
+    }
+
     // Refuse to drop a category into its own subtree.
-    if (overId && isDescendant(tree, overId, draggedId)) {
+    if (isDescendant(tree, overId, draggedId)) {
       toast.error('A category cannot be moved inside itself.');
       return;
     }
 
-    const supabase = createClient();
+    const overCategory = tree.find((c) => c.id === overId);
+    if (!overCategory) return;
+
+    // 2. Dragging onto a sibling: Reorder among siblings!
+    if (dragged.parent_id === overCategory.parent_id) {
+      const siblings = childrenOf(dragged.parent_id);
+      const draggedIndex = siblings.findIndex((c) => c.id === draggedId);
+      const overIndex = siblings.findIndex((c) => c.id === overId);
+
+      if (draggedIndex !== -1 && overIndex !== -1) {
+        const newSiblings = [...siblings];
+        const [moved] = newSiblings.splice(draggedIndex, 1);
+        newSiblings.splice(overIndex, 0, moved);
+
+        const updates = newSiblings.map((c, idx) => ({
+          id: c.id,
+          sort_order: idx * 10,
+        }));
+
+        setTree((prev) =>
+          prev.map((c) => {
+            const found = updates.find((u) => u.id === c.id);
+            return found ? { ...c, sort_order: found.sort_order } : c;
+          }),
+        );
+
+        await Promise.all(
+          updates.map((u) =>
+            supabase.from('pb_categories').update({ sort_order: u.sort_order }).eq('id', u.id),
+          ),
+        );
+        toast.success(`${dragged.name} reordered`);
+        return;
+      }
+    }
+
+    // 3. Dragging onto a different category: Nest inside overCategory
+    const newParentId = overId;
+    const destChildren = childrenOf(newParentId);
+    const newSortOrder = (destChildren.length > 0 ? Math.max(...destChildren.map((c) => c.sort_order ?? 0)) : 0) + 10;
+
     const { error } = await supabase
       .from('pb_categories')
-      .update({ parent_id: newParentId })
+      .update({ parent_id: newParentId, sort_order: newSortOrder })
       .eq('id', draggedId);
+
     if (error) {
       toast.error(error.message);
       return;
     }
 
     setTree((prev) =>
-      prev.map((c) => (c.id === draggedId ? { ...c, parent_id: newParentId } : c)),
+      prev.map((c) => (c.id === draggedId ? { ...c, parent_id: newParentId, sort_order: newSortOrder } : c)),
     );
-    toast.success(`${dragged.name} moved`);
+    toast.success(`${dragged.name} moved under ${overCategory.name}`);
   };
 
   const toggleActive = async (category: Category) => {
@@ -215,6 +314,10 @@ export function CategoryTreeManager({ categories }: CategoryTreeManagerProps) {
 
   const renderNode = (category: Category, depth: number): React.ReactNode => {
     const children = childrenOf(category.id);
+    const siblings = childrenOf(category.parent_id);
+    const indexInSiblings = siblings.findIndex((c) => c.id === category.id);
+    const isFirst = indexInSiblings <= 0;
+    const isLast = indexInSiblings === siblings.length - 1;
     const isOpen = expanded.has(category.id);
     const isActive = activeId === category.id;
 
@@ -268,6 +371,38 @@ export function CategoryTreeManager({ categories }: CategoryTreeManagerProps) {
             {category.slug}
           </span>
 
+          {/* Sibling Reordering Controls (Move Up / Move Down) */}
+          <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 text-muted-foreground hover:text-foreground disabled:opacity-20"
+              disabled={isFirst}
+              onClick={(e) => {
+                e.stopPropagation();
+                reorderCategory(category, -1);
+              }}
+              title="Move Up"
+              aria-label={`Move ${category.name} up`}
+            >
+              <IconArrowUp className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 text-muted-foreground hover:text-foreground disabled:opacity-20"
+              disabled={isLast}
+              onClick={(e) => {
+                e.stopPropagation();
+                reorderCategory(category, 1);
+              }}
+              title="Move Down"
+              aria-label={`Move ${category.name} down`}
+            >
+              <IconArrowDown className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -280,6 +415,20 @@ export function CategoryTreeManager({ categories }: CategoryTreeManagerProps) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={isFirst}
+                onSelect={() => reorderCategory(category, -1)}
+              >
+                <IconArrowUp className="h-3.5 w-3.5" />
+                Move Up
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isLast}
+                onSelect={() => reorderCategory(category, 1)}
+              >
+                <IconArrowDown className="h-3.5 w-3.5" />
+                Move Down
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setEditing(category)}>
                 <IconPencil className="h-3.5 w-3.5" />
                 Rename

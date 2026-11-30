@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { AccountPlaybook } from '@/components/accounts/account-playbook';
 import { getAccessibleAccounts, getCurrentUser } from '@/lib/auth';
@@ -57,6 +57,10 @@ export default async function AccountPage({
 }: {
   params: { code: string };
 }) {
+  if (params.code.toUpperCase() === 'SOP') {
+    redirect('/sop');
+  }
+
   const isGlobal = params.code.toUpperCase() === 'GLOBAL';
   const user = await getCurrentUser();
   const accounts = await getAccessibleAccounts(user);

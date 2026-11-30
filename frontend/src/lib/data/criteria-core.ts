@@ -200,7 +200,7 @@ export async function getPlaybookMetaMap(
  */
 export async function getDocumentationPlaybooks(
   supabase: SupabaseClient,
-  limit = 8,
+  limit = 100,
 ): Promise<Scenario[]> {
   const { data, error } = await supabase
     .from('pb_scenarios')

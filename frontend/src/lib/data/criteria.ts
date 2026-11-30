@@ -116,7 +116,7 @@ export async function getPlaybookMetaMap(scenarioIds: string[]) {
 }
 
 /** Fetch published documentation & SOP playbooks. */
-export async function getDocumentationPlaybooks(limit = 8) {
+export async function getDocumentationPlaybooks(limit = 100) {
   return core.getDocumentationPlaybooks(createClient(), limit);
 }
 

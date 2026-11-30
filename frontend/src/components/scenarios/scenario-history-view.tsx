@@ -12,14 +12,25 @@ import {
   IconRestore,
   IconUser,
   IconFileText,
-  IconCheck,
   IconEye,
+  IconBolt,
+  IconCheck,
+  IconCopy,
+  IconDiff,
+  IconPlus,
+  IconMinus,
+  IconAlertCircle,
+  IconLayersSubtract,
+  IconArrowRight,
+  IconExternalLink,
 } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { createClient } from '@/lib/supabase/client';
-import { formatRelative } from '@/lib/utils';
+import { formatRelative, cn } from '@/lib/utils';
+import { sanitizeHtml, htmlToText } from '@/lib/sanitize';
+import { FormattedText } from '@/components/ui/formatted-text';
 import type { Scenario } from '@/types/database';
 
 interface VersionItem {
@@ -52,6 +63,42 @@ interface ScenarioHistoryViewProps {
   canEdit: boolean;
 }
 
+interface ResolutionStep {
+  step: number;
+  instruction: string;
+  command?: string | null;
+  imageUrl?: string | null;
+  imageCaption?: string | null;
+}
+
+function parseSteps(raw: unknown): ResolutionStep[] | null {
+  if (!raw) return null;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseList(raw: unknown): Array<{ title?: string; text?: string; probability?: string; notes?: string }> | null {
+  if (!raw) return null;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function ScenarioHistoryView({
   scenario,
   versions,
@@ -61,10 +108,47 @@ export function ScenarioHistoryView({
 }: ScenarioHistoryViewProps) {
   const router = useRouter();
   const [selectedVersion, setSelectedVersion] = React.useState<VersionItem | null>(() => versions[0] ?? null);
+  const [viewMode, setViewMode] = React.useState<'preview' | 'diff'>('preview');
+  const [compareToId, setCompareToId] = React.useState<string>('previous');
   const [restoring, setRestoring] = React.useState(false);
 
+  // Find the version object being compared against
+  const previousVersion = React.useMemo(() => {
+    if (!selectedVersion) return null;
+    const currentIndex = versions.findIndex((v) => v.id === selectedVersion.id);
+    if (currentIndex === -1 || currentIndex === versions.length - 1) return null;
+    return versions[currentIndex + 1]; // sorted newest first
+  }, [selectedVersion, versions]);
+
+  const compareVersion = React.useMemo(() => {
+    if (compareToId === 'live') {
+      return {
+        id: 'live',
+        version_number: scenario.version,
+        snapshot: {
+          title: scenario.title,
+          summary: scenario.summary,
+          quick_fix: scenario.quick_fix,
+          symptoms: scenario.symptoms,
+          causes: scenario.causes,
+          workarounds: scenario.workarounds,
+          resolutions: scenario.resolutions,
+          escalation: scenario.escalation,
+          prevention: scenario.prevention,
+          tags: scenario.tags,
+        },
+        change_note: 'Current live state',
+        created_at: scenario.updated_at,
+        changed_by: null,
+        changed_by_profile: updaterProfile,
+      } as VersionItem;
+    }
+    if (compareToId === 'previous') return previousVersion;
+    return versions.find((v) => v.id === compareToId) ?? previousVersion;
+  }, [compareToId, previousVersion, scenario, updaterProfile, versions]);
+
   const handleRestore = async (version: VersionItem) => {
-    if (!confirm(`Are you sure you want to restore Version ${version.version_number}? This will revert current content to this revision.`)) {
+    if (!confirm(`Are you sure you want to restore Version v${version.version_number}? This will revert the current live playbook content to this snapshot.`)) {
       return;
     }
 
@@ -101,10 +185,65 @@ export function ScenarioHistoryView({
     router.push(`/scenario/${scenario.slug}`);
   };
 
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Copied to clipboard');
+    } catch {
+      toast.error('Failed to copy');
+    }
+  };
+
+  // Compute differences between selected version snapshot and compared snapshot
+  const diffSections = React.useMemo(() => {
+    if (!selectedVersion || !compareVersion) return [];
+
+    const cur = selectedVersion.snapshot ?? {};
+    const prev = compareVersion.snapshot ?? {};
+
+    const fields = [
+      { key: 'title', label: 'Playbook Title' },
+      { key: 'summary', label: 'Problem Summary' },
+      { key: 'quick_fix', label: 'Quick Fix' },
+      { key: 'symptoms', label: 'Symptoms & Description' },
+      { key: 'resolutions', label: 'Resolutions & Steps' },
+      { key: 'causes', label: 'Possible Causes' },
+      { key: 'workarounds', label: 'Workarounds' },
+      { key: 'escalation', label: 'Escalation Procedures' },
+      { key: 'prevention', label: 'Prevention & Best Practices' },
+    ];
+
+    return fields.map(({ key, label }) => {
+      const curVal = cur[key] ?? '';
+      const prevVal = prev[key] ?? '';
+
+      const curStr = typeof curVal === 'string' ? curVal.trim() : JSON.stringify(curVal);
+      const prevStr = typeof prevVal === 'string' ? prevVal.trim() : JSON.stringify(prevVal);
+
+      const hasChange = curStr !== prevStr;
+      const isAdded = !prevStr && !!curStr;
+      const isRemoved = !!prevStr && !curStr;
+
+      return {
+        key,
+        label,
+        hasChange,
+        isAdded,
+        isRemoved,
+        curVal,
+        prevVal,
+        curStr,
+        prevStr,
+      };
+    });
+  }, [selectedVersion, compareVersion]);
+
+  const changedCount = diffSections.filter((d) => d.hasChange).length;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       {/* Top Header Bar */}
-      <div className="border-b px-4 py-3 bg-card/40 flex items-center justify-between">
+      <div className="border-b px-4 py-3 bg-card/40 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Link
             href={`/scenario/${scenario.slug}`}
@@ -120,12 +259,12 @@ export function ScenarioHistoryView({
               <h1 className="text-sm font-bold tracking-tight text-foreground">
                 Edit &amp; Version History
               </h1>
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-[10px] font-mono">
                 v{scenario.version} (Live)
               </Badge>
             </div>
             <p className="text-2xs text-muted-foreground mt-0.5">
-              Review who edited <span className="font-semibold text-foreground">{scenario.title}</span> and restore previous revisions.
+              Review who edited <span className="font-semibold text-foreground">{scenario.title}</span>, inspect changes, and restore previous revisions.
             </p>
           </div>
         </div>
@@ -149,23 +288,28 @@ export function ScenarioHistoryView({
             onClick={() => router.push(`/scenario/${scenario.slug}`)}
           >
             <IconEye className="h-3.5 w-3.5" />
-            View Live
+            View Live Playbook
           </Button>
         </div>
       </div>
 
       {/* Main Grid: Left Timeline / Right Preview */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="mx-auto max-w-7xl grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Revision Timeline */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-4 space-y-4">
             {/* Current Metadata Card */}
             <Card className="border-primary/20 bg-primary/5">
-              <CardContent className="p-4 space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-primary">
-                  Current Live State
+              <CardContent className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-2xs font-bold uppercase tracking-wider text-primary">
+                    Current Live State
+                  </span>
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    v{scenario.version}
+                  </Badge>
                 </div>
-                <div className="text-xs space-y-1.5">
+                <div className="text-xs space-y-1.5 pt-1 border-t border-border/40">
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Original Creator:</span>
                     <span className="font-medium flex items-center gap-1.5 text-foreground">
@@ -210,10 +354,13 @@ export function ScenarioHistoryView({
 
             {/* Version List */}
             <div>
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3 flex items-center gap-1.5">
-                <IconClock className="h-3.5 w-3.5" />
-                Previous Version Snapshots ({versions.length})
-              </h2>
+              <div className="flex items-center justify-between mb-2.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <IconClock className="h-3.5 w-3.5" />
+                  Version Snapshots ({versions.length})
+                </h2>
+                <span className="text-[10px] text-muted-foreground">Click to inspect</span>
+              </div>
 
               {versions.length === 0 ? (
                 <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
@@ -223,8 +370,8 @@ export function ScenarioHistoryView({
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  {versions.map((ver) => {
+                <div className="space-y-2">
+                  {versions.map((ver, idx) => {
                     const isSelected = selectedVersion?.id === ver.id;
                     const editorName =
                       ver.changed_by_profile?.display_name ||
@@ -238,7 +385,7 @@ export function ScenarioHistoryView({
                         onClick={() => setSelectedVersion(ver)}
                         className={`cursor-pointer rounded-lg border p-3 transition-all text-xs ${
                           isSelected
-                            ? 'border-primary bg-primary/10 shadow-xs'
+                            ? 'border-primary bg-primary/10 shadow-xs ring-1 ring-primary/40'
                             : 'border-border bg-card hover:border-primary/40 hover:bg-muted/30'
                         }`}
                       >
@@ -246,11 +393,14 @@ export function ScenarioHistoryView({
                           <div className="flex items-center gap-2">
                             <Badge
                               variant={isSelected ? 'default' : 'secondary'}
-                              className="text-[10px] font-mono h-5 px-1.5"
+                              className={cn(
+                                'text-[10px] font-mono h-5 px-1.5 font-bold',
+                                isSelected && 'bg-primary text-primary-foreground',
+                              )}
                             >
                               v{ver.version_number}
                             </Badge>
-                            <span className="font-medium text-foreground truncate max-w-[160px]">
+                            <span className="font-semibold text-foreground truncate max-w-[150px]">
                               {(ver.snapshot.title as string) || scenario.title}
                             </span>
                           </div>
@@ -271,14 +421,18 @@ export function ScenarioHistoryView({
                             ) : (
                               <IconUser className="h-3 w-3" />
                             )}
-                            <span>Edited by: <strong className="text-foreground">{editorName}</strong></span>
+                            <span className="truncate max-w-[140px]">
+                              Edited by: <strong className="text-foreground">{editorName}</strong>
+                            </span>
                           </div>
 
-                          {ver.change_note && (
-                            <span className="truncate max-w-[120px] text-[10px] italic">
+                          {ver.change_note ? (
+                            <span className="truncate max-w-[100px] text-[10px] italic text-primary/80">
                               {ver.change_note}
                             </span>
-                          )}
+                          ) : idx === versions.length - 1 ? (
+                            <span className="text-[10px] text-muted-foreground">Initial creation</span>
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -288,89 +442,145 @@ export function ScenarioHistoryView({
             </div>
           </div>
 
-          {/* Right Column: Selected Version Snapshot Preview */}
-          <div className="lg:col-span-7">
+          {/* Right Column: Selected Version Playbook View & Diff Mode */}
+          <div className="lg:col-span-8">
             {selectedVersion ? (
-              <Card className="h-full flex flex-col">
-                <CardHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0">
+              <Card className="h-full flex flex-col shadow-sm border-border">
+                {/* Snapshot Header with Controls */}
+                <CardHeader className="p-4 border-b bg-card/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="font-mono text-xs">
-                        v{selectedVersion.version_number}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant="default" className="font-mono text-xs font-bold bg-[#233B74] text-white">
+                        Snapshot v{selectedVersion.version_number}
                       </Badge>
-                      <CardTitle className="text-sm font-bold">
+                      <CardTitle className="text-base font-bold text-foreground">
                         {(selectedVersion.snapshot.title as string) || scenario.title}
                       </CardTitle>
                     </div>
-                    <p className="text-2xs text-muted-foreground mt-1">
-                      Snapshot taken on {new Date(selectedVersion.created_at).toLocaleString()}
-                    </p>
+                    <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-1">
+                      <span>Saved {new Date(selectedVersion.created_at).toLocaleString()}</span>
+                      <span>&bull;</span>
+                      <span>
+                        Author:{' '}
+                        <strong className="text-foreground">
+                          {selectedVersion.changed_by_profile?.display_name ||
+                            selectedVersion.changed_by_profile?.email ||
+                            'IT Ops Member'}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
 
-                  {canEdit && (
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="h-8 gap-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white"
-                      disabled={restoring}
-                      onClick={() => handleRestore(selectedVersion)}
-                    >
-                      <IconRestore className="h-3.5 w-3.5" />
-                      Restore Version
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                    {/* View Mode Toggle: Full Playbook vs Changes Diff */}
+                    <div className="flex items-center rounded-lg border bg-muted/40 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('preview')}
+                        className={cn(
+                          'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all',
+                          viewMode === 'preview'
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        <IconFileText className="h-3.5 w-3.5" />
+                        <span>Playbook View</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('diff')}
+                        className={cn(
+                          'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all',
+                          viewMode === 'diff'
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        <IconDiff className="h-3.5 w-3.5" />
+                        <span>Highlighted Changes</span>
+                        {changedCount > 0 && (
+                          <Badge variant="secondary" className="h-4 px-1 text-[9px] font-bold">
+                            {changedCount}
+                          </Badge>
+                        )}
+                      </button>
+                    </div>
+
+                    {canEdit && (
+                      <Button
+                        variant="default"
+                        size="sm"
+                        className="h-8 gap-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+                        disabled={restoring}
+                        onClick={() => handleRestore(selectedVersion)}
+                      >
+                        <IconRestore className="h-3.5 w-3.5" />
+                        <span>Restore</span>
+                      </Button>
+                    )}
+                  </div>
                 </CardHeader>
 
-                <CardContent className="p-5 flex-1 overflow-y-auto space-y-5 text-xs">
-                  {/* Summary */}
-                  <div>
-                    <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                      Problem Summary
-                    </h3>
-                    <div className="rounded-md border bg-muted/20 p-3 leading-relaxed">
-                      {(selectedVersion.snapshot.summary as string) || 'No summary recorded in this version.'}
+                {/* Diff Comparison Selector Bar (visible when Diff mode is active) */}
+                {viewMode === 'diff' && (
+                  <div className="border-b px-4 py-2.5 bg-muted/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <span className="font-semibold text-foreground">Comparing v{selectedVersion.version_number} against:</span>
+                      <select
+                        value={compareToId}
+                        onChange={(e) => setCompareToId(e.target.value)}
+                        className="h-7 rounded border bg-background px-2 text-xs font-medium text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary"
+                      >
+                        <option value="previous">
+                          Previous Snapshot {previousVersion ? `(v${previousVersion.version_number})` : '(Initial)'}
+                        </option>
+                        <option value="live">Current Live Playbook (v{scenario.version})</option>
+                        {versions
+                          .filter((v) => v.id !== selectedVersion.id && v.id !== previousVersion?.id)
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              Snapshot v{v.version_number} ({formatRelative(v.created_at)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-2xs">
+                      {changedCount === 0 ? (
+                        <Badge variant="outline" className="text-emerald-600 border-emerald-500/30 bg-emerald-500/10">
+                          Identical (No differences)
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-amber-600 border-amber-500/30 bg-amber-500/10 font-medium">
+                          {changedCount} section{changedCount === 1 ? '' : 's'} modified
+                        </Badge>
+                      )}
                     </div>
                   </div>
+                )}
 
-                  {/* Quick Fix */}
-                  <div>
-                    <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                      Quick Fix
-                    </h3>
-                    <div className="rounded-md border bg-muted/20 p-3 leading-relaxed font-mono text-2xs">
-                      {(selectedVersion.snapshot.quick_fix as string) || 'No quick fix recorded in this version.'}
-                    </div>
-                  </div>
-
-                  {/* Symptoms */}
-                  <div>
-                    <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                      Symptoms &amp; Description
-                    </h3>
-                    <div
-                      className="rounded-md border bg-muted/20 p-3 leading-relaxed prose prose-sm max-w-none dark:prose-invert"
-                      dangerouslySetInnerHTML={{
-                        __html:
-                          (selectedVersion.snapshot.symptoms as string) ||
-                          '<p class="text-muted-foreground italic">No symptoms html recorded.</p>',
-                      }}
+                {/* Content Body */}
+                <CardContent className="p-5 flex-1 overflow-y-auto space-y-6">
+                  {viewMode === 'preview' ? (
+                    /* ------------------------------------------------------------- */
+                    /* MODE 1: FULL PLAYBOOK PREVIEW (Formatted, rendered HTML/JSON) */
+                    /* ------------------------------------------------------------- */
+                    <FullPlaybookPreview
+                      snapshot={selectedVersion.snapshot}
+                      onCopy={copyToClipboard}
                     />
-                  </div>
-
-                  {/* Resolutions */}
-                  <div>
-                    <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                      Resolutions &amp; Step-by-Step Procedure
-                    </h3>
-                    <div
-                      className="rounded-md border bg-muted/20 p-3 leading-relaxed prose prose-sm max-w-none dark:prose-invert"
-                      dangerouslySetInnerHTML={{
-                        __html:
-                          (selectedVersion.snapshot.resolutions as string) ||
-                          '<p class="text-muted-foreground italic">No resolutions recorded.</p>',
-                      }}
+                  ) : (
+                    /* ------------------------------------------------------------- */
+                    /* MODE 2: HIGHLIGHTED CHANGES (DIFF) VIEW                      */
+                    /* ------------------------------------------------------------- */
+                    <HighlightedDiffView
+                      diffSections={diffSections}
+                      selectedVersionNumber={selectedVersion.version_number}
+                      comparedVersionNumber={compareVersion?.version_number ?? 0}
+                      onCopy={copyToClipboard}
                     />
-                  </div>
+                  )}
                 </CardContent>
               </Card>
             ) : (
@@ -378,7 +588,7 @@ export function ScenarioHistoryView({
                 <IconFileText className="h-10 w-10 text-muted-foreground/50 mb-3" />
                 <h3 className="text-sm font-semibold text-foreground">Select a version snapshot</h3>
                 <p className="text-xs text-muted-foreground mt-1 max-w-xs">
-                  Select a version from the left panel to inspect its recorded state and restore if needed.
+                  Select a version from the left panel to inspect its recorded state and view highlighted changes.
                 </p>
               </div>
             )}
@@ -387,4 +597,412 @@ export function ScenarioHistoryView({
       </div>
     </div>
   );
+}
+
+/* ============================================================================= */
+/* Subcomponent: Full Playbook Preview (Matches Reader typography and layout)     */
+/* ============================================================================= */
+function FullPlaybookPreview({
+  snapshot,
+  onCopy,
+}: {
+  snapshot: Record<string, unknown>;
+  onCopy: (text: string) => void;
+}) {
+  const quickFixHtml = sanitizeHtml(snapshot.quick_fix as string);
+  const symptomsHtml = sanitizeHtml(snapshot.symptoms as string);
+  const summary = (snapshot.summary as string) || '';
+  const resolutionSteps = parseSteps(snapshot.resolutions);
+  const rawResolutions = typeof snapshot.resolutions === 'string' ? snapshot.resolutions : '';
+  const causesList = parseList(snapshot.causes);
+  const rawCauses = typeof snapshot.causes === 'string' ? snapshot.causes : '';
+  const workaroundsList = parseList(snapshot.workarounds);
+  const rawWorkarounds = typeof snapshot.workarounds === 'string' ? snapshot.workarounds : '';
+  const escalation = (snapshot.escalation as string) || '';
+  const prevention = (snapshot.prevention as string) || '';
+  const tags = Array.isArray(snapshot.tags) ? (snapshot.tags as string[]) : [];
+
+  return (
+    <div className="space-y-6">
+      {/* 1. Quick Fix Banner (Signature BOS Orange Box) */}
+      {quickFixHtml && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 shadow-2xs">
+          <div className="flex items-center gap-2 mb-2 text-amber-600 dark:text-amber-400 font-bold text-xs uppercase tracking-wider">
+            <IconBolt className="h-4 w-4" />
+            <span>Quick Fix / Triage Solution</span>
+          </div>
+          <div
+            className="prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+            dangerouslySetInnerHTML={{ __html: quickFixHtml }}
+          />
+        </div>
+      )}
+
+      {/* 2. Problem Summary */}
+      <div>
+        <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+          Problem Summary
+        </h3>
+        {summary ? (
+          <div className="rounded-lg border bg-card p-3.5 text-xs leading-relaxed text-foreground">
+            <FormattedText text={summary} />
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground italic">No summary recorded in this version.</p>
+        )}
+      </div>
+
+      {/* 3. Symptoms & Description */}
+      <div>
+        <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+          Symptoms &amp; Description
+        </h3>
+        {symptomsHtml ? (
+          <div
+            className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+            dangerouslySetInnerHTML={{ __html: symptomsHtml }}
+          />
+        ) : (
+          <p className="text-xs text-muted-foreground italic">No symptoms recorded in this version.</p>
+        )}
+      </div>
+
+      {/* 4. Resolutions & Step-by-Step Procedure */}
+      <div>
+        <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
+          Resolutions &amp; Step-by-Step Procedure
+        </h3>
+        {resolutionSteps && resolutionSteps.length > 0 ? (
+          <div className="space-y-3">
+            {resolutionSteps.map((step, idx) => {
+              const stepNumber = step.step ?? idx + 1;
+              return (
+                <div key={idx} className="rounded-xl border bg-card p-4 shadow-2xs space-y-2">
+                  <div className="flex items-start gap-2.5">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary font-bold text-2xs font-mono">
+                      {stepNumber}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-2xs font-bold uppercase tracking-wider text-primary">
+                        Step {stepNumber}:{' '}
+                      </span>
+                      <FormattedText
+                        text={step.instruction}
+                        className="text-xs leading-relaxed text-foreground"
+                      />
+                    </div>
+                  </div>
+
+                  {step.command && (
+                    <div className="ml-7 flex items-center justify-between rounded-lg bg-zinc-950 px-3 py-2 font-mono text-2xs text-zinc-200">
+                      <span className="truncate pr-2">{step.command}</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 shrink-0 gap-1 px-1.5 text-[10px] text-zinc-400 hover:text-zinc-100"
+                        onClick={() => onCopy(step.command!)}
+                      >
+                        <IconCopy className="h-3 w-3" />
+                        Copy
+                      </Button>
+                    </div>
+                  )}
+
+                  {step.imageUrl && (
+                    <div className="ml-7 mt-2 overflow-hidden rounded-lg border bg-muted/20 p-2 max-w-md">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={step.imageUrl}
+                        alt={step.imageCaption || `Step ${stepNumber} screenshot`}
+                        className="max-h-56 w-auto rounded object-contain"
+                      />
+                      {step.imageCaption && (
+                        <p className="mt-1 text-2xs text-muted-foreground italic">
+                          Figure: {step.imageCaption}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : rawResolutions ? (
+          <div
+            className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(rawResolutions) }}
+          />
+        ) : (
+          <p className="text-xs text-muted-foreground italic">No resolution steps recorded in this version.</p>
+        )}
+      </div>
+
+      {/* 5. Causes & Workarounds (if present) */}
+      {(causesList?.length || rawCauses) && (
+        <div>
+          <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+            Possible Causes
+          </h3>
+          {causesList && causesList.length > 0 ? (
+            <ul className="rounded-lg border bg-card p-3.5 space-y-2 text-xs list-disc list-inside">
+              {causesList.map((c, i) => (
+                <li key={i} className="text-foreground">
+                  <span className="font-semibold">{c.title || c.text}</span>
+                  {c.probability && (
+                    <Badge variant="outline" className="ml-2 text-[10px]">
+                      {c.probability}
+                    </Badge>
+                  )}
+                  {c.notes && <p className="text-2xs text-muted-foreground ml-4 mt-0.5">{c.notes}</p>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div
+              className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(rawCauses) }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* 6. Escalation & Prevention */}
+      {(escalation || prevention) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {escalation && (
+            <div>
+              <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+                Escalation
+              </h3>
+              <div
+                className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(escalation) }}
+              />
+            </div>
+          )}
+          {prevention && (
+            <div>
+              <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+                Prevention
+              </h3>
+              <div
+                className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(prevention) }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 7. Tags */}
+      {tags.length > 0 && (
+        <div>
+          <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+            Tags &amp; Keywords
+          </h3>
+          <div className="flex flex-wrap gap-1.5">
+            {tags.map((t, idx) => (
+              <Badge key={idx} variant="secondary" className="text-2xs">
+                #{t}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================= */
+/* Subcomponent: Highlighted Changes (Diff) View                                 */
+/* ============================================================================= */
+function HighlightedDiffView({
+  diffSections,
+  selectedVersionNumber,
+  comparedVersionNumber,
+  onCopy,
+}: {
+  diffSections: Array<{
+    key: string;
+    label: string;
+    hasChange: boolean;
+    isAdded: boolean;
+    isRemoved: boolean;
+    curVal: unknown;
+    prevVal: unknown;
+    curStr: string;
+    prevStr: string;
+  }>;
+  selectedVersionNumber: number;
+  comparedVersionNumber: number;
+  onCopy: (text: string) => void;
+}) {
+  const [showUnchanged, setShowUnchanged] = React.useState(false);
+
+  const displayedSections = React.useMemo(() => {
+    if (showUnchanged) return diffSections;
+    return diffSections.filter((d) => d.hasChange);
+  }, [diffSections, showUnchanged]);
+
+  if (diffSections.every((d) => !d.hasChange)) {
+    return (
+      <div className="rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/5 p-8 text-center space-y-2">
+        <IconCheck className="h-8 w-8 text-emerald-500 mx-auto" />
+        <h4 className="text-sm font-bold text-foreground">No Changes Detected</h4>
+        <p className="text-xs text-muted-foreground max-w-md mx-auto">
+          The contents of Version v{selectedVersionNumber} are identical to the compared snapshot (v{comparedVersionNumber}).
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Diff Controls & Summary */}
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-muted-foreground">
+          Showing differences between{' '}
+          <strong className="text-foreground">v{comparedVersionNumber}</strong> (Before) and{' '}
+          <strong className="text-foreground">v{selectedVersionNumber}</strong> (After).
+        </p>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setShowUnchanged((prev) => !prev)}
+        >
+          {showUnchanged ? 'Hide Unchanged Sections' : 'Show All Sections'}
+        </Button>
+      </div>
+
+      {/* Sections List */}
+      <div className="space-y-5">
+        {displayedSections.map((sec) => {
+          if (!sec.hasChange) {
+            return (
+              <div key={sec.key} className="rounded-lg border border-border/50 bg-muted/20 p-3 opacity-60">
+                <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span>{sec.label}</span>
+                  <Badge variant="outline" className="text-[9px]">Unchanged</Badge>
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key={sec.key}
+              className="rounded-xl border border-amber-500/30 bg-card p-4 shadow-2xs space-y-3"
+            >
+              {/* Section Header */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {sec.label}
+                  </span>
+                  {sec.isAdded && (
+                    <Badge variant="default" className="text-[10px] bg-emerald-600 text-white font-medium">
+                      + Added
+                    </Badge>
+                  )}
+                  {sec.isRemoved && (
+                    <Badge variant="destructive" className="text-[10px] font-medium">
+                      - Removed
+                    </Badge>
+                  )}
+                  {!sec.isAdded && !sec.isRemoved && (
+                    <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/40 bg-amber-500/10 font-medium">
+                      Modified
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              {/* Side-by-side or Stacked Diff */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {/* BEFORE / PREVIOUS */}
+                <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                    <span className="flex items-center gap-1">
+                      <IconMinus className="h-3 w-3" />
+                      Before (v{comparedVersionNumber})
+                    </span>
+                    <span className="text-[10px] opacity-75 font-mono">Previous</span>
+                  </div>
+                  <div className="pt-1 border-t border-rose-500/20 text-xs leading-relaxed text-foreground/80">
+                    {renderDiffContent(sec.key, sec.prevVal, onCopy)}
+                  </div>
+                </div>
+
+                {/* AFTER / CURRENT */}
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span className="flex items-center gap-1">
+                      <IconPlus className="h-3 w-3" />
+                      After (v{selectedVersionNumber})
+                    </span>
+                    <span className="text-[10px] opacity-75 font-mono">This Version</span>
+                  </div>
+                  <div className="pt-1 border-t border-emerald-500/20 text-xs leading-relaxed text-foreground">
+                    {renderDiffContent(sec.key, sec.curVal, onCopy)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function renderDiffContent(key: string, val: unknown, onCopy: (text: string) => void) {
+  if (!val || (typeof val === 'string' && !val.trim())) {
+    return <span className="text-muted-foreground italic text-2xs">(Empty)</span>;
+  }
+
+  if (key === 'resolutions') {
+    const steps = parseSteps(val);
+    if (steps && steps.length > 0) {
+      return (
+        <div className="space-y-2">
+          {steps.map((s, idx) => (
+            <div key={idx} className="rounded border bg-background/80 p-2 text-2xs space-y-1">
+              <span className="font-bold text-primary font-mono">Step {s.step ?? idx + 1}: </span>
+              <FormattedText text={s.instruction} />
+              {s.command && (
+                <div className="mt-1 flex items-center justify-between rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200">
+                  <span className="truncate">{s.command}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-5 px-1 text-[9px] text-zinc-400 hover:text-white"
+                    onClick={() => onCopy(s.command!)}
+                  >
+                    Copy
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
+  }
+
+  if (typeof val === 'string') {
+    // Check if it's HTML
+    if (/<[a-z][\s\S]*>/i.test(val)) {
+      return (
+        <div
+          className="prose prose-sm max-w-none text-xs leading-relaxed dark:prose-invert"
+          dangerouslySetInnerHTML={{ __html: sanitizeHtml(val) }}
+        />
+      );
+    }
+    return <FormattedText text={val} />;
+  }
+
+  return <pre className="font-mono text-2xs whitespace-pre-wrap">{JSON.stringify(val, null, 2)}</pre>;
 }
