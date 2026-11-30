@@ -392,7 +392,7 @@ export async function getAnalyticsData(
         updated_at: row.updated_at as string,
         days: Math.floor(
           (Date.now() - new Date(row.updated_at as string).getTime()) /
-            86_400_000,
+          86_400_000,
         ),
       };
     }),
