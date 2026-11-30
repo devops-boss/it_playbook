@@ -4,7 +4,6 @@ import * as React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  IconBook2,
   IconBuilding,
   IconChevronDown,
   IconChevronRight,
@@ -42,7 +41,6 @@ interface NavItem {
 
 const MAIN_NAV: NavItem[] = [
   { href: '/', label: 'Home', icon: IconLayoutDashboard, exact: true },
-  { href: '/sop', label: 'Documentation & SOP', icon: IconBook2 },
   { href: '/favorites', label: 'Favorites', icon: IconStar },
   { href: '/recent', label: 'Recently Viewed', icon: IconHistory },
   { href: '/drafts', label: 'My Drafts', icon: IconFileText },

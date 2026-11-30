@@ -28,7 +28,7 @@ export default async function HomePage() {
         getCriteriaFields('scenarios'),
         searchScenarios({ sort: 'newest', pageSize: 12, accountIds: user?.accountIds ?? [] }),
         searchScenarios({ sort: 'frequency', pageSize: 12, accountIds: user?.accountIds ?? [] }),
-        getDocumentationPlaybooks(100),
+        getDocumentationPlaybooks(8),
         (async () => {
           const supabase = createClient();
           const { count } = await supabase
