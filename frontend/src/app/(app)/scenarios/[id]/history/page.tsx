@@ -1,10 +1,23 @@
 import { notFound, redirect } from 'next/navigation';
-import { getCurrentUser } from '@/lib/auth';
+import type { Metadata } from 'next';
+import { getCurrentUser, can } from '@/lib/auth';
 import { getScenarioForEdit } from '@/lib/data/editor';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { ScenarioHistoryView } from '@/components/scenarios/scenario-history-view';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: { id: string };
+}): Promise<Metadata> {
+  const scenario = await getScenarioForEdit(params.id).catch(() => null);
+  return {
+    title: scenario ? `History: ${scenario.title} | IT Operations Playbook` : 'Version History',
+  };
+}
 
 export default async function ScenarioHistoryPage({
   params,
@@ -14,31 +27,50 @@ export default async function ScenarioHistoryPage({
   const user = await getCurrentUser();
   if (!user) redirect('/login');
 
-  const scenario = await getScenarioForEdit(params.id);
+  const scenario = await getScenarioForEdit(params.id).catch(() => null);
   if (!scenario) notFound();
 
   const supabase = createClient();
 
-  // Load versions for this scenario
-  const { data: versionsData } = await supabase
-    .from('pb_versions')
-    .select('*')
-    .eq('scenario_id', scenario.id)
-    .order('version_number', { ascending: false })
-    .limit(100);
+  // Load versions for this scenario safely
+  let versionsData: Record<string, unknown>[] = [];
+  try {
+    const { data, error } = await supabase
+      .from('pb_versions')
+      .select('*')
+      .eq('scenario_id', scenario.id)
+      .order('version_number', { ascending: false })
+      .limit(100);
 
-  // Load all user profiles to map changed_by and created_by to names, emails, photos
-  const { data: profilesData } = await supabase
-    .from('pb_user_profiles')
-    .select('id, display_name, email, photo_url');
+    if (!error && Array.isArray(data)) {
+      versionsData = data as Record<string, unknown>[];
+    }
+  } catch (err) {
+    console.error('Error fetching pb_versions:', err);
+  }
 
+  // Load profiles using admin client (or session client fallback)
   const profileMap: Record<string, { display_name: string | null; email: string | null; photo_url: string | null }> = {};
-  for (const prof of profilesData ?? []) {
-    profileMap[prof.id] = {
-      display_name: prof.display_name,
-      email: prof.email,
-      photo_url: prof.photo_url,
-    };
+  try {
+    let profiles: Array<{ id: string; display_name: string | null; email: string | null; photo_url: string | null }> = [];
+    try {
+      const admin = createAdminClient();
+      const res = await admin.from('pb_user_profiles').select('id, display_name, email, photo_url');
+      if (Array.isArray(res.data)) profiles = res.data;
+    } catch {
+      const res = await supabase.from('pb_user_profiles').select('id, display_name, email, photo_url');
+      if (Array.isArray(res.data)) profiles = res.data;
+    }
+
+    for (const prof of profiles) {
+      profileMap[prof.id] = {
+        display_name: prof.display_name,
+        email: prof.email,
+        photo_url: prof.photo_url,
+      };
+    }
+  } catch (err) {
+    console.error('Error fetching pb_user_profiles:', err);
   }
 
   // Load author of original scenario
@@ -53,20 +85,34 @@ export default async function ScenarioHistoryPage({
     updaterProfile = profileMap[scenario.updated_by];
   }
 
-  const versions = (versionsData ?? []).map((v) => ({
-    id: v.id as string,
-    version_number: v.version_number as number,
-    snapshot: (v.snapshot ?? {}) as Record<string, unknown>,
-    change_note: v.change_note as string | null,
-    created_at: v.created_at as string,
-    changed_by: v.changed_by as string | null,
-    changed_by_profile: v.changed_by && profileMap[v.changed_by] ? profileMap[v.changed_by] : null,
-  }));
+  const versions = versionsData.map((v) => {
+    let snapshotObj: Record<string, unknown> = {};
+    if (v.snapshot && typeof v.snapshot === 'object') {
+      snapshotObj = v.snapshot as Record<string, unknown>;
+    } else if (typeof v.snapshot === 'string') {
+      try {
+        snapshotObj = JSON.parse(v.snapshot);
+      } catch {
+        snapshotObj = {};
+      }
+    }
+
+    const changedById = v.changed_by as string | null;
+
+    return {
+      id: (v.id as string) || String(Math.random()),
+      version_number: (v.version_number as number) ?? 1,
+      snapshot: snapshotObj,
+      change_note: (v.change_note as string) ?? null,
+      created_at: (v.created_at as string) || new Date().toISOString(),
+      changed_by: changedById,
+      changed_by_profile: changedById && profileMap[changedById] ? profileMap[changedById] : null,
+    };
+  });
 
   const canEdit =
-    user.isSuperAdmin ||
-    user.permissions.global.has('edit_any_scenario') ||
-    (user.permissions.global.has('edit_own_scenario') && scenario.created_by === user.id);
+    can(user, 'edit_any_scenario') ||
+    (can(user, 'edit_own_scenario') && scenario.created_by === user.id);
 
   return (
     <ScenarioHistoryView
@@ -78,4 +124,3 @@ export default async function ScenarioHistoryPage({
     />
   );
 }
-

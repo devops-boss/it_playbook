@@ -19,17 +19,12 @@ import {
   IconDiff,
   IconPlus,
   IconMinus,
-  IconAlertCircle,
-  IconLayersSubtract,
-  IconArrowRight,
-  IconExternalLink,
 } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { createClient } from '@/lib/supabase/client';
 import { formatRelative, cn } from '@/lib/utils';
-import { sanitizeHtml, htmlToText } from '@/lib/sanitize';
 import { FormattedText } from '@/components/ui/formatted-text';
 import type { Scenario } from '@/types/database';
 
@@ -69,6 +64,32 @@ interface ResolutionStep {
   command?: string | null;
   imageUrl?: string | null;
   imageCaption?: string | null;
+}
+
+function cleanHtml(html?: string | null): string {
+  if (!html) return '';
+  return html
+    .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
+    .replace(/<\s*iframe[^>]*>[\s\S]*?<\s*\/\s*iframe\s*>/gi, '')
+    .replace(/<\s*object[^>]*>[\s\S]*?<\s*\/\s*object\s*>/gi, '')
+    .replace(/<\s*embed[^>]*>/gi, '')
+    .replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
+    .replace(/\son\w+\s*=\s*'[^']*'/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function getSnapshotObj(raw: unknown): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {}
+  }
+  return {};
 }
 
 function parseSteps(raw: unknown): ResolutionStep[] | null {
@@ -148,13 +169,13 @@ export function ScenarioHistoryView({
   }, [compareToId, previousVersion, scenario, updaterProfile, versions]);
 
   const handleRestore = async (version: VersionItem) => {
-    if (!confirm(`Are you sure you want to restore Version v${version.version_number}? This will revert the current live playbook content to this snapshot.`)) {
+    if (!confirm(`Are you sure you want to restore Version v${version.version_number}? This will revert current content to this revision.`)) {
       return;
     }
 
     setRestoring(true);
     const supabase = createClient();
-    const snapshot = version.snapshot ?? {};
+    const snapshot = getSnapshotObj(version.snapshot);
 
     const { error } = await supabase
       .from('pb_scenarios')
@@ -198,8 +219,8 @@ export function ScenarioHistoryView({
   const diffSections = React.useMemo(() => {
     if (!selectedVersion || !compareVersion) return [];
 
-    const cur = selectedVersion.snapshot ?? {};
-    const prev = compareVersion.snapshot ?? {};
+    const cur = getSnapshotObj(selectedVersion.snapshot);
+    const prev = getSnapshotObj(compareVersion.snapshot);
 
     const fields = [
       { key: 'title', label: 'Playbook Title' },
@@ -378,6 +399,7 @@ export function ScenarioHistoryView({
                       ver.changed_by_profile?.email ||
                       authorProfile?.display_name ||
                       'IT Ops Member';
+                    const snap = getSnapshotObj(ver.snapshot);
 
                     return (
                       <div
@@ -401,7 +423,7 @@ export function ScenarioHistoryView({
                               v{ver.version_number}
                             </Badge>
                             <span className="font-semibold text-foreground truncate max-w-[150px]">
-                              {(ver.snapshot.title as string) || scenario.title}
+                              {(snap.title as string) || scenario.title}
                             </span>
                           </div>
                           <span className="text-2xs font-mono text-muted-foreground">
@@ -454,7 +476,7 @@ export function ScenarioHistoryView({
                         Snapshot v{selectedVersion.version_number}
                       </Badge>
                       <CardTitle className="text-base font-bold text-foreground">
-                        {(selectedVersion.snapshot.title as string) || scenario.title}
+                        {(getSnapshotObj(selectedVersion.snapshot).title as string) || scenario.title}
                       </CardTitle>
                     </div>
                     <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-1">
@@ -563,17 +585,11 @@ export function ScenarioHistoryView({
                 {/* Content Body */}
                 <CardContent className="p-5 flex-1 overflow-y-auto space-y-6">
                   {viewMode === 'preview' ? (
-                    /* ------------------------------------------------------------- */
-                    /* MODE 1: FULL PLAYBOOK PREVIEW (Formatted, rendered HTML/JSON) */
-                    /* ------------------------------------------------------------- */
                     <FullPlaybookPreview
                       snapshot={selectedVersion.snapshot}
                       onCopy={copyToClipboard}
                     />
                   ) : (
-                    /* ------------------------------------------------------------- */
-                    /* MODE 2: HIGHLIGHTED CHANGES (DIFF) VIEW                      */
-                    /* ------------------------------------------------------------- */
                     <HighlightedDiffView
                       diffSections={diffSections}
                       selectedVersionNumber={selectedVersion.version_number}
@@ -609,18 +625,18 @@ function FullPlaybookPreview({
   snapshot: Record<string, unknown>;
   onCopy: (text: string) => void;
 }) {
-  const quickFixHtml = sanitizeHtml(snapshot.quick_fix as string);
-  const symptomsHtml = sanitizeHtml(snapshot.symptoms as string);
-  const summary = (snapshot.summary as string) || '';
-  const resolutionSteps = parseSteps(snapshot.resolutions);
-  const rawResolutions = typeof snapshot.resolutions === 'string' ? snapshot.resolutions : '';
-  const causesList = parseList(snapshot.causes);
-  const rawCauses = typeof snapshot.causes === 'string' ? snapshot.causes : '';
-  const workaroundsList = parseList(snapshot.workarounds);
-  const rawWorkarounds = typeof snapshot.workarounds === 'string' ? snapshot.workarounds : '';
-  const escalation = (snapshot.escalation as string) || '';
-  const prevention = (snapshot.prevention as string) || '';
-  const tags = Array.isArray(snapshot.tags) ? (snapshot.tags as string[]) : [];
+  const snap = getSnapshotObj(snapshot);
+  const quickFixHtml = cleanHtml(snap.quick_fix as string);
+  const symptomsHtml = cleanHtml(snap.symptoms as string);
+  const summary = (snap.summary as string) || '';
+  const resolutionSteps = parseSteps(snap.resolutions);
+  const rawResolutions = typeof snap.resolutions === 'string' ? snap.resolutions : '';
+  const causesList = parseList(snap.causes);
+  const rawCauses = typeof snap.causes === 'string' ? snap.causes : '';
+  const workaroundsList = parseList(snap.workarounds);
+  const escalation = (snap.escalation as string) || '';
+  const prevention = (snap.prevention as string) || '';
+  const tags = Array.isArray(snap.tags) ? (snap.tags as string[]) : [];
 
   return (
     <div className="space-y-6">
@@ -730,7 +746,7 @@ function FullPlaybookPreview({
         ) : rawResolutions ? (
           <div
             className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(rawResolutions) }}
+            dangerouslySetInnerHTML={{ __html: cleanHtml(rawResolutions) }}
           />
         ) : (
           <p className="text-xs text-muted-foreground italic">No resolution steps recorded in this version.</p>
@@ -760,7 +776,7 @@ function FullPlaybookPreview({
           ) : (
             <div
               className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-              dangerouslySetInnerHTML={{ __html: sanitizeHtml(rawCauses) }}
+              dangerouslySetInnerHTML={{ __html: cleanHtml(rawCauses) }}
             />
           )}
         </div>
@@ -776,7 +792,7 @@ function FullPlaybookPreview({
               </h3>
               <div
                 className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-                dangerouslySetInnerHTML={{ __html: sanitizeHtml(escalation) }}
+                dangerouslySetInnerHTML={{ __html: cleanHtml(escalation) }}
               />
             </div>
           )}
@@ -787,7 +803,7 @@ function FullPlaybookPreview({
               </h3>
               <div
                 className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-                dangerouslySetInnerHTML={{ __html: sanitizeHtml(prevention) }}
+                dangerouslySetInnerHTML={{ __html: cleanHtml(prevention) }}
               />
             </div>
           )}
@@ -992,12 +1008,11 @@ function renderDiffContent(key: string, val: unknown, onCopy: (text: string) => 
   }
 
   if (typeof val === 'string') {
-    // Check if it's HTML
     if (/<[a-z][\s\S]*>/i.test(val)) {
       return (
         <div
           className="prose prose-sm max-w-none text-xs leading-relaxed dark:prose-invert"
-          dangerouslySetInnerHTML={{ __html: sanitizeHtml(val) }}
+          dangerouslySetInnerHTML={{ __html: cleanHtml(val) }}
         />
       );
     }
