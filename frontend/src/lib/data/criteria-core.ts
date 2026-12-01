@@ -208,7 +208,7 @@ export async function getDocumentationPlaybooks(
     .is('deleted_at', null)
     .eq('status', 'published')
     .order('updated_at', { ascending: false })
-    .limit(limit * 3);
+    .limit(Math.min(limit * 3, 1000));
 
   if (error) {
     console.error('Failed to fetch documentation playbooks', error);

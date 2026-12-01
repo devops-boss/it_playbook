@@ -171,13 +171,27 @@ export function HomeDashboard({
       return (
         'global scenarios'.includes(q) ||
         'global'.includes(q) ||
-        'universal'.includes(q) ||
-        'standard operating procedures'.includes(q) ||
-        'sop'.includes(q)
+        'universal'.includes(q)
       );
     }
     return true;
   }, [accountFilter, accountSearch, globalCount]);
+
+  const showSopCard = React.useMemo(() => {
+    if (accountFilter === 'has_playbooks' && documentationPlaybooks.length === 0) return false;
+    if (accountSearch.trim()) {
+      const q = accountSearch.toLowerCase().trim();
+      return (
+        'documentation & sop setup guides'.includes(q) ||
+        'documentation'.includes(q) ||
+        'sop'.includes(q) ||
+        'setup guides'.includes(q) ||
+        'guides'.includes(q) ||
+        'standard operating procedures'.includes(q)
+      );
+    }
+    return true;
+  }, [accountFilter, accountSearch, documentationPlaybooks.length]);
 
   const filteredAccounts = React.useMemo(() => {
     let list = accounts.filter((a) => !a.is_global && a.code !== 'GLOBAL');
@@ -226,7 +240,8 @@ export function HomeDashboard({
 
   // Initial display limit if not searching: 9 slots total (3x3 grid) to perfectly fill all 3 columns
   const isFiltering = Boolean(accountSearch.trim() || accountFilter !== 'all');
-  const accountLimit = showGlobalCard ? 8 : 9;
+  const specialShownCount = (showGlobalCard ? 1 : 0) + (showSopCard ? 1 : 0);
+  const accountLimit = Math.max(0, 9 - specialShownCount);
   const displayedAccounts = isFiltering || showAllAccounts ? filteredAccounts : filteredAccounts.slice(0, accountLimit);
 
   return (
@@ -314,7 +329,7 @@ export function HomeDashboard({
                   Client Accounts Organizer
                 </h2>
                 <Badge variant="secondary" className="h-5 px-2 text-[10px] font-mono">
-                  {filteredAccounts.length + (showGlobalCard ? 1 : 0)} / {accounts.length + 1}
+                  {filteredAccounts.length + specialShownCount} / {accounts.length + 2}
                 </Badge>
               </div>
               <p className="mt-0.5 text-2xs text-muted-foreground">
@@ -345,7 +360,7 @@ export function HomeDashboard({
                     : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
-                All ({accounts.length + 1})
+                All ({accounts.length + 2})
               </button>
               <button
                 type="button"
@@ -356,7 +371,7 @@ export function HomeDashboard({
                     : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
-                With Playbooks ({withPlaybooksCount + (globalCount > 0 ? 1 : 0)})
+                With Playbooks ({withPlaybooksCount + (globalCount > 0 ? 1 : 0) + (documentationPlaybooks.length > 0 ? 1 : 0)})
               </button>
               <button
                 type="button"
@@ -367,7 +382,7 @@ export function HomeDashboard({
                     : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
-                Active ({activeCount + 1})
+                Active ({activeCount + 2})
               </button>
             </div>
 
@@ -406,7 +421,7 @@ export function HomeDashboard({
           </div>
 
           {/* Accounts Grid */}
-          {displayedAccounts.length === 0 && !showGlobalCard ? (
+          {displayedAccounts.length === 0 && !showGlobalCard && !showSopCard ? (
             <div className="my-6 rounded-xl border border-dashed p-6 text-center">
               <p className="text-xs font-medium text-foreground">No accounts found</p>
               <p className="mt-1 text-2xs text-muted-foreground">
@@ -460,7 +475,40 @@ export function HomeDashboard({
                   </Link>
                 )}
 
-                {/* 2. Client Accounts: Positioned after Global Scenarios in alphabetical/sorted order */}
+                {/* 2. Documentation & SOP Setup Guides: Positioned BESIDE Global Scenarios */}
+                {showSopCard && (
+                  <Link
+                    href="/sop"
+                    className="group flex items-center gap-3 rounded-xl border border-indigo-500/40 bg-indigo-500/5 p-3 shadow-2xs card-hover hover:border-indigo-500 hover:bg-indigo-500/10 transition-all"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs bg-indigo-600">
+                      <IconBook2 className="h-5 w-5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                          Documentation &amp; SOP Setup Guides
+                        </span>
+                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono font-semibold border-indigo-500/40 text-indigo-600 bg-indigo-500/10">
+                          SOP
+                        </Badge>
+                        <Badge variant="default" className="h-4 px-1.5 text-[9px] font-semibold bg-indigo-600 text-white">
+                          Guides
+                        </Badge>
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span className={cn('font-medium', documentationPlaybooks.length > 0 ? 'text-indigo-600 font-semibold' : 'text-muted-foreground/60')}>
+                          {documentationPlaybooks.length} {documentationPlaybooks.length === 1 ? 'guide' : 'guides'}
+                        </span>
+                        <span>&bull;</span>
+                        <span className="truncate">All Documentation &amp; SOPs</span>
+                      </span>
+                    </span>
+                    <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-indigo-600" />
+                  </Link>
+                )}
+
+                {/* 3. Client Accounts: Positioned after Global Scenarios & SOP Guides */}
                 {displayedAccounts.map((account) => {
                   const count = accountCounts[account.id] ?? 0;
                   const isScoped = selectedAccountIds.includes(account.id);
@@ -591,9 +639,18 @@ export function HomeDashboard({
                   General server setups, infrastructure configurations, and internal IT SOPs.
                 </p>
               </div>
-              <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-mono border-blue-500/30 text-blue-600 dark:text-blue-400 bg-blue-500/10 shrink-0">
-                {documentationPlaybooks.length} SOPs
-              </Badge>
+              <div className="flex items-center gap-2 shrink-0">
+                <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-mono border-blue-500/30 text-blue-600 dark:text-blue-400 bg-blue-500/10 shrink-0">
+                  {documentationPlaybooks.length} SOPs
+                </Badge>
+                <Link
+                  href="/sop"
+                  className="text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 hover:underline flex items-center gap-0.5"
+                >
+                  <span>View all</span>
+                  <IconArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -610,7 +667,7 @@ export function HomeDashboard({
                   </Button>
                 </div>
               ) : (
-                documentationPlaybooks.map((doc) => (
+                documentationPlaybooks.slice(0, 8).map((doc) => (
                   <ScenarioCard
                     key={doc.id}
                     id={doc.id}
