@@ -446,9 +446,9 @@ export function HomeDashboard({
                 {showGlobalCard && (
                   <Link
                     href="/accounts/GLOBAL"
-                    className="group flex items-center gap-3 rounded-xl border border-sky-500/40 bg-sky-500/5 p-3 shadow-2xs card-hover hover:border-sky-500 hover:bg-sky-500/10 transition-all"
+                    className="group flex items-center gap-3 rounded-xl border bg-card p-3 shadow-2xs card-hover hover:border-primary/50 transition-all"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs bg-sky-600">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 shadow-2xs">
                       <IconWorld className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -456,22 +456,19 @@ export function HomeDashboard({
                         <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
                           Global Scenarios
                         </span>
-                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono font-semibold border-sky-500/40 text-sky-600 bg-sky-500/10">
+                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono font-semibold text-muted-foreground">
                           GLOBAL
-                        </Badge>
-                        <Badge variant="default" className="h-4 px-1.5 text-[9px] font-semibold bg-sky-600 text-white">
-                          Universal
                         </Badge>
                       </span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                        <span className={cn('font-medium', globalCount > 0 ? 'text-sky-600 font-semibold' : 'text-muted-foreground/60')}>
+                        <span className={cn('font-medium', globalCount > 0 ? 'text-foreground/80' : 'text-muted-foreground/60')}>
                           {globalCount} {globalCount === 1 ? 'playbook' : 'playbooks'}
                         </span>
                         <span>&bull;</span>
                         <span className="truncate">Universal / Org-wide</span>
                       </span>
                     </span>
-                    <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-sky-600" />
+                    <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
                   </Link>
                 )}
 
