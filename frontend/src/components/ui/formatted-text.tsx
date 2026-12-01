@@ -4,7 +4,7 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 
 export function formatMarkdownToHtml(raw: string): string {
-  if (!raw) return '';
+  if (!raw || typeof raw !== 'string') return '';
   let out = raw;
 
   // Convert markdown bold: **text** -> <strong>text</strong>
@@ -40,9 +40,10 @@ export function FormattedText({
   text: string | null | undefined;
   className?: string;
 }) {
-  if (!text) return null;
+  const safeText = typeof text === 'string' ? text : '';
+  const html = React.useMemo(() => formatMarkdownToHtml(safeText), [safeText]);
 
-  const html = React.useMemo(() => formatMarkdownToHtml(text), [text]);
+  if (!safeText) return null;
 
   return (
     <span

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   IconArrowLeft,
+  IconArrowsExchange,
   IconClock,
   IconEdit,
   IconHistory,
@@ -16,7 +17,6 @@ import {
   IconBolt,
   IconCheck,
   IconCopy,
-  IconDiff,
   IconPlus,
   IconMinus,
 } from '@tabler/icons-react';
@@ -66,8 +66,8 @@ interface ResolutionStep {
   imageCaption?: string | null;
 }
 
-function cleanHtml(html?: string | null): string {
-  if (!html) return '';
+function cleanHtml(html?: unknown): string {
+  if (typeof html !== 'string' || !html) return '';
   return html
     .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
     .replace(/<\s*iframe[^>]*>[\s\S]*?<\s*\/\s*iframe\s*>/gi, '')
@@ -92,13 +92,23 @@ function getSnapshotObj(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+function formatTimestamp(dateStr?: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
+}
+
 function parseSteps(raw: unknown): ResolutionStep[] | null {
   if (!raw) return null;
-  if (Array.isArray(raw)) return raw;
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is ResolutionStep => Boolean(item) && typeof item === 'object');
+  }
   if (typeof raw === 'string') {
     try {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.filter((item): item is ResolutionStep => Boolean(item) && typeof item === 'object');
+      }
     } catch {
       return null;
     }
@@ -108,11 +118,15 @@ function parseSteps(raw: unknown): ResolutionStep[] | null {
 
 function parseList(raw: unknown): Array<{ title?: string; text?: string; probability?: string; notes?: string }> | null {
   if (!raw) return null;
-  if (Array.isArray(raw)) return raw;
+  const normalize = (arr: unknown[]) =>
+    arr
+      .filter((item) => item !== null && item !== undefined)
+      .map((item) => (typeof item === 'object' ? (item as { title?: string; text?: string; probability?: string; notes?: string }) : { text: String(item) }));
+  if (Array.isArray(raw)) return normalize(raw);
   if (typeof raw === 'string') {
     try {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) return normalize(parsed);
     } catch {
       return null;
     }
@@ -480,7 +494,7 @@ export function ScenarioHistoryView({
                       </CardTitle>
                     </div>
                     <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-1">
-                      <span>Saved {new Date(selectedVersion.created_at).toLocaleString()}</span>
+                      <span>Saved {formatTimestamp(selectedVersion.created_at)}</span>
                       <span>&bull;</span>
                       <span>
                         Author:{' '}
@@ -519,7 +533,7 @@ export function ScenarioHistoryView({
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        <IconDiff className="h-3.5 w-3.5" />
+                        <IconArrowsExchange className="h-3.5 w-3.5" />
                         <span>Highlighted Changes</span>
                         {changedCount > 0 && (
                           <Badge variant="secondary" className="h-4 px-1 text-[9px] font-bold">
@@ -626,17 +640,18 @@ function FullPlaybookPreview({
   onCopy: (text: string) => void;
 }) {
   const snap = getSnapshotObj(snapshot);
-  const quickFixHtml = cleanHtml(snap.quick_fix as string);
-  const symptomsHtml = cleanHtml(snap.symptoms as string);
-  const summary = (snap.summary as string) || '';
+  const quickFixHtml = cleanHtml(snap.quick_fix);
+  const symptomsHtml = cleanHtml(snap.symptoms);
+  const summary = typeof snap.summary === 'string' ? snap.summary : '';
   const resolutionSteps = parseSteps(snap.resolutions);
   const rawResolutions = typeof snap.resolutions === 'string' ? snap.resolutions : '';
   const causesList = parseList(snap.causes);
   const rawCauses = typeof snap.causes === 'string' ? snap.causes : '';
   const workaroundsList = parseList(snap.workarounds);
-  const escalation = (snap.escalation as string) || '';
-  const prevention = (snap.prevention as string) || '';
-  const tags = Array.isArray(snap.tags) ? (snap.tags as string[]) : [];
+  const rawWorkarounds = typeof snap.workarounds === 'string' ? snap.workarounds : '';
+  const escalation = typeof snap.escalation === 'string' ? snap.escalation : '';
+  const prevention = typeof snap.prevention === 'string' ? snap.prevention : '';
+  const tags = Array.isArray(snap.tags) ? snap.tags.map((t) => String(t)).filter(Boolean) : [];
 
   return (
     <div className="space-y-6">
@@ -692,6 +707,16 @@ function FullPlaybookPreview({
           <div className="space-y-3">
             {resolutionSteps.map((step, idx) => {
               const stepNumber = step.step ?? idx + 1;
+              const instruction =
+                typeof step.instruction === 'string'
+                  ? step.instruction
+                  : step.instruction != null
+                    ? String(step.instruction)
+                    : '';
+              const command = typeof step.command === 'string' ? step.command : '';
+              const imageUrl = typeof step.imageUrl === 'string' ? step.imageUrl : '';
+              const imageCaption = typeof step.imageCaption === 'string' ? step.imageCaption : '';
+
               return (
                 <div key={idx} className="rounded-xl border bg-card p-4 shadow-2xs space-y-2">
                   <div className="flex items-start gap-2.5">
@@ -703,20 +728,20 @@ function FullPlaybookPreview({
                         Step {stepNumber}:{' '}
                       </span>
                       <FormattedText
-                        text={step.instruction}
+                        text={instruction}
                         className="text-xs leading-relaxed text-foreground"
                       />
                     </div>
                   </div>
 
-                  {step.command && (
+                  {command && (
                     <div className="ml-7 flex items-center justify-between rounded-lg bg-zinc-950 px-3 py-2 font-mono text-2xs text-zinc-200">
-                      <span className="truncate pr-2">{step.command}</span>
+                      <span className="truncate pr-2">{command}</span>
                       <Button
                         variant="ghost"
                         size="sm"
                         className="h-6 shrink-0 gap-1 px-1.5 text-[10px] text-zinc-400 hover:text-zinc-100"
-                        onClick={() => onCopy(step.command!)}
+                        onClick={() => onCopy(command)}
                       >
                         <IconCopy className="h-3 w-3" />
                         Copy
@@ -724,17 +749,17 @@ function FullPlaybookPreview({
                     </div>
                   )}
 
-                  {step.imageUrl && (
+                  {imageUrl && (
                     <div className="ml-7 mt-2 overflow-hidden rounded-lg border bg-muted/20 p-2 max-w-md">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={step.imageUrl}
-                        alt={step.imageCaption || `Step ${stepNumber} screenshot`}
+                        src={imageUrl}
+                        alt={imageCaption || `Step ${stepNumber} screenshot`}
                         className="max-h-56 w-auto rounded object-contain"
                       />
-                      {step.imageCaption && (
+                      {imageCaption && (
                         <p className="mt-1 text-2xs text-muted-foreground italic">
-                          Figure: {step.imageCaption}
+                          Figure: {imageCaption}
                         </p>
                       )}
                     </div>
@@ -754,7 +779,7 @@ function FullPlaybookPreview({
       </div>
 
       {/* 5. Causes & Workarounds (if present) */}
-      {(causesList?.length || rawCauses) && (
+      {((causesList && causesList.length > 0) || rawCauses) && (
         <div>
           <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
             Possible Causes
@@ -777,6 +802,29 @@ function FullPlaybookPreview({
             <div
               className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
               dangerouslySetInnerHTML={{ __html: cleanHtml(rawCauses) }}
+            />
+          )}
+        </div>
+      )}
+
+      {((workaroundsList && workaroundsList.length > 0) || rawWorkarounds) && (
+        <div>
+          <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+            Workarounds
+          </h3>
+          {workaroundsList && workaroundsList.length > 0 ? (
+            <ul className="rounded-lg border bg-card p-3.5 space-y-2 text-xs list-disc list-inside">
+              {workaroundsList.map((w, i) => (
+                <li key={i} className="text-foreground">
+                  <span className="font-semibold">{w.title || w.text}</span>
+                  {w.notes && <p className="text-2xs text-muted-foreground ml-4 mt-0.5">{w.notes}</p>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div
+              className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
+              dangerouslySetInnerHTML={{ __html: cleanHtml(rawWorkarounds) }}
             />
           )}
         </div>
@@ -983,25 +1031,35 @@ function renderDiffContent(key: string, val: unknown, onCopy: (text: string) => 
     if (steps && steps.length > 0) {
       return (
         <div className="space-y-2">
-          {steps.map((s, idx) => (
-            <div key={idx} className="rounded border bg-background/80 p-2 text-2xs space-y-1">
-              <span className="font-bold text-primary font-mono">Step {s.step ?? idx + 1}: </span>
-              <FormattedText text={s.instruction} />
-              {s.command && (
-                <div className="mt-1 flex items-center justify-between rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200">
-                  <span className="truncate">{s.command}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-5 px-1 text-[9px] text-zinc-400 hover:text-white"
-                    onClick={() => onCopy(s.command!)}
-                  >
-                    Copy
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
+          {steps.map((s, idx) => {
+            const instruction =
+              typeof s.instruction === 'string'
+                ? s.instruction
+                : s.instruction != null
+                  ? String(s.instruction)
+                  : '';
+            const command = typeof s.command === 'string' ? s.command : '';
+
+            return (
+              <div key={idx} className="rounded border bg-background/80 p-2 text-2xs space-y-1">
+                <span className="font-bold text-primary font-mono">Step {s.step ?? idx + 1}: </span>
+                <FormattedText text={instruction} />
+                {command && (
+                  <div className="mt-1 flex items-center justify-between rounded bg-zinc-950 px-2 py-1 font-mono text-[10px] text-zinc-200">
+                    <span className="truncate">{command}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-5 px-1 text-[9px] text-zinc-400 hover:text-white"
+                      onClick={() => onCopy(command)}
+                    >
+                      Copy
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       );
     }
