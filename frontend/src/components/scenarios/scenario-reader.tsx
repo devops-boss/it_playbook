@@ -944,12 +944,20 @@ function ScenarioSection({
   const content = sectionContent(section.key, scenario, flowchart, nodeTypes);
   if (!content) return null;
 
+  const isPrintable = hasPrintableSectionContent(
+    section.key,
+    scenario,
+    tickets,
+    related,
+    flowchart,
+  );
+
   return (
     <section
       id={section.id}
       className={cn(
         'mb-8 scroll-mt-20',
-        section.key === 'attachments' && 'print:hidden',
+        !isPrintable && 'print:hidden',
       )}
     >
       <div className="mb-2.5 flex items-center justify-between">
@@ -1104,6 +1112,112 @@ function ScenarioSection({
       )}
     </section>
   );
+}
+
+const DEFAULT_QUICK_FIX_PLACEHOLDERS = new Set([
+  'Standard troubleshooting procedure.',
+  'Documentation & SOP standard procedure.',
+]);
+
+const DEFAULT_RESOLUTION_PLACEHOLDERS = new Set([
+  'Refer to playbook steps and incident troubleshooting guidelines.',
+  'Refer to documentation details and procedural guidelines.',
+]);
+
+function hasRichContent(raw?: string | null): boolean {
+  if (!raw) return false;
+  return htmlToText(raw).trim().length > 0 || /<img\b/i.test(raw);
+}
+
+function hasPrintableQuickFix(raw?: string | null): boolean {
+  if (!hasRichContent(raw)) return false;
+  const plain = htmlToText(raw).trim();
+  if (DEFAULT_QUICK_FIX_PLACEHOLDERS.has(plain) && !/<img\b/i.test(raw ?? '')) {
+    return false;
+  }
+  return true;
+}
+
+function hasPrintableResolutions(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const meaningful = parsed.filter((step) => {
+        if (!step || typeof step !== 'object') return false;
+        const instruction = String(step.instruction ?? '').trim();
+        const command = String(step.command ?? '').trim();
+        const imageUrl = String(step.imageUrl ?? '').trim();
+        if (command || imageUrl) return true;
+        return instruction.length > 0 && !DEFAULT_RESOLUTION_PLACEHOLDERS.has(instruction);
+      });
+      return meaningful.length > 0;
+    }
+  } catch {
+    return hasRichContent(raw);
+  }
+  return false;
+}
+
+function hasJsonListContent(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.length > 0;
+  } catch {
+    return hasRichContent(raw);
+  }
+  return false;
+}
+
+function hasEscalationContent(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const esc = JSON.parse(raw);
+    if (esc && typeof esc === 'object' && !Array.isArray(esc)) {
+      return Boolean(String(esc.level_1 ?? '').trim() || String(esc.level_2 ?? '').trim());
+    }
+  } catch {
+    return hasRichContent(raw);
+  }
+  return false;
+}
+
+function hasPrintableSectionContent(
+  key: string,
+  scenario: Scenario,
+  tickets: SampleTicket[],
+  related: { slug: string; title: string; relation_type: string }[],
+  flowchart: { nodes: any[]; edges: any[] } | null,
+): boolean {
+  switch (key) {
+    case 'quick_fix':
+      return hasPrintableQuickFix(scenario.quick_fix);
+    case 'symptoms':
+      return hasRichContent(scenario.symptoms);
+    case 'flowchart':
+      return Boolean(flowchart && Array.isArray(flowchart.nodes) && flowchart.nodes.length > 0);
+    case 'sample_tickets':
+      return tickets.length > 0;
+    case 'causes':
+      return hasJsonListContent(scenario.causes);
+    case 'workarounds':
+      return hasJsonListContent(scenario.workarounds);
+    case 'resolutions':
+      return hasPrintableResolutions(scenario.resolutions);
+    case 'escalation':
+      return hasEscalationContent(scenario.escalation);
+    case 'prevention':
+      return hasRichContent(scenario.prevention);
+    case 'attachments':
+      return false;
+    case 'related':
+      return related.length > 0;
+    default: {
+      const custom = scenario.custom_sections as Record<string, string> | null;
+      return hasRichContent(custom?.[key]);
+    }
+  }
 }
 
 function sectionContent(
