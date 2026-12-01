@@ -33,10 +33,12 @@ function resolveServiceRoleKey(): string {
     } catch {}
   }
 
-  return (
-    process.env.SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    ''
+  if (process.env.SERVICE_ROLE_KEY) {
+    return process.env.SERVICE_ROLE_KEY;
+  }
+
+  throw new Error(
+    'Missing JWT_SECRET or SERVICE_ROLE_KEY for server-side admin client.',
   );
 }
 

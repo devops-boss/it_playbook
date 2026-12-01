@@ -11,9 +11,27 @@ export interface SendEmailOptions {
 export function sendEmail({ to, subject, html, text }: SendEmailOptions): Promise<{ success: boolean; message: string }> {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT || '587', 10);
-  const user = process.env.SMTP_USER || 'itsupport@bigoutsource.net';
-  const pass = process.env.SMTP_PASS || 'ihfshjedhvlbseuc';
+  const user = process.env.SMTP_USER || '';
+  const pass = process.env.SMTP_PASS || '';
   const senderName = process.env.SMTP_SENDER_NAME || 'IT Operations Playbook';
+
+  if (!user || !pass) {
+    return Promise.reject(
+      new Error('SMTP credentials (SMTP_USER / SMTP_PASS) are not configured on the server.'),
+    );
+  }
+
+  const cleanTo = to.trim();
+  const cleanSubject = subject.trim();
+  const cleanSenderName = senderName.replace(/[\r\n"]/g, ' ').trim();
+
+  if (
+    /[\r\n]/.test(cleanTo) ||
+    !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(cleanTo) ||
+    /[\r\n]/.test(cleanSubject)
+  ) {
+    return Promise.reject(new Error('Invalid email recipient or subject header.'));
+  }
 
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(port, host, () => {
@@ -53,16 +71,16 @@ export function sendEmail({ to, subject, html, text }: SendEmailOptions): Promis
           (secureSocket || activeSocket).write(`MAIL FROM:<${user}>\r\n`);
         } else if (state === 'MAIL_FROM' && res.startsWith('250')) {
           state = 'RCPT_TO';
-          (secureSocket || activeSocket).write(`RCPT TO:<${to}>\r\n`);
+          (secureSocket || activeSocket).write(`RCPT TO:<${cleanTo}>\r\n`);
         } else if (state === 'RCPT_TO' && res.startsWith('250')) {
           state = 'DATA';
           (secureSocket || activeSocket).write('DATA\r\n');
         } else if (state === 'DATA' && res.startsWith('354')) {
           state = 'BODY';
           const emailData = [
-            `From: "${senderName}" <${user}>`,
-            `To: <${to}>`,
-            `Subject: ${subject}`,
+            `From: "${cleanSenderName}" <${user}>`,
+            `To: <${cleanTo}>`,
+            `Subject: ${cleanSubject}`,
             'MIME-Version: 1.0',
             'Content-Type: text/html; charset=utf-8',
             '',

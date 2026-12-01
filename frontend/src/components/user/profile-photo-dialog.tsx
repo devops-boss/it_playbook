@@ -194,8 +194,10 @@ export function ProfilePhotoDialog({
       if (selectedFile) {
         try {
           const supabase = createClient();
-          const ext = selectedFile.name.split('.').pop() || 'jpg';
-          const filePath = `avatars/user-${Date.now()}.${ext}`;
+          const { data: authData } = await supabase.auth.getUser();
+          const uid = authData?.user?.id || 'anonymous';
+          const ext = (selectedFile.name.split('.').pop() || 'jpg').replace(/[^a-z0-9]/gi, '');
+          const filePath = `avatars/${uid}/user-${Date.now()}.${ext || 'jpg'}`;
 
           const { error: uploadError } = await supabase.storage
             .from('scenario-attachments')

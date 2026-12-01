@@ -66,16 +66,45 @@ interface ResolutionStep {
   imageCaption?: string | null;
 }
 
-function cleanHtml(html?: unknown): string {
-  if (typeof html !== 'string' || !html) return '';
-  return html
-    .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
-    .replace(/<\s*iframe[^>]*>[\s\S]*?<\s*\/\s*iframe\s*>/gi, '')
-    .replace(/<\s*object[^>]*>[\s\S]*?<\s*\/\s*object\s*>/gi, '')
-    .replace(/<\s*embed[^>]*>/gi, '')
-    .replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/\son\w+\s*=\s*'[^']*'/gi, '')
-    .replace(/javascript:/gi, '');
+function SanitizedHtml({
+  html,
+  className,
+}: {
+  html: unknown;
+  className?: string;
+}) {
+  const raw = typeof html === 'string' ? html : '';
+  const [safe, setSafe] = React.useState('');
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!raw) {
+      setSafe('');
+      return;
+    }
+    import('@/lib/sanitize').then(({ sanitizeHtml }) => {
+      if (!cancelled) setSafe(sanitizeHtml(raw));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [raw]);
+
+  if (!raw) return null;
+  return (
+    <div
+      className={className}
+      dangerouslySetInnerHTML={{ __html: safe }}
+    />
+  );
+}
+
+function isSafeMediaUrl(url: string): boolean {
+  const t = url.trim();
+  if (!t) return false;
+  if (/^https?:\/\//i.test(t) || /^\/(?!\/)/.test(t)) return true;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(t)) return true;
+  return false;
 }
 
 function getSnapshotObj(raw: unknown): Record<string, unknown> {
@@ -640,8 +669,8 @@ function FullPlaybookPreview({
   onCopy: (text: string) => void;
 }) {
   const snap = getSnapshotObj(snapshot);
-  const quickFixHtml = cleanHtml(snap.quick_fix);
-  const symptomsHtml = cleanHtml(snap.symptoms);
+  const quickFixRaw = typeof snap.quick_fix === 'string' ? snap.quick_fix : '';
+  const symptomsRaw = typeof snap.symptoms === 'string' ? snap.symptoms : '';
   const summary = typeof snap.summary === 'string' ? snap.summary : '';
   const resolutionSteps = parseSteps(snap.resolutions);
   const rawResolutions = typeof snap.resolutions === 'string' ? snap.resolutions : '';
@@ -656,15 +685,15 @@ function FullPlaybookPreview({
   return (
     <div className="space-y-6">
       {/* 1. Quick Fix Banner (Signature BOS Orange Box) */}
-      {quickFixHtml && (
+      {quickFixRaw && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 shadow-2xs">
           <div className="flex items-center gap-2 mb-2 text-amber-600 dark:text-amber-400 font-bold text-xs uppercase tracking-wider">
             <IconBolt className="h-4 w-4" />
             <span>Quick Fix / Triage Solution</span>
           </div>
-          <div
+          <SanitizedHtml
+            html={quickFixRaw}
             className="prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-            dangerouslySetInnerHTML={{ __html: quickFixHtml }}
           />
         </div>
       )}
@@ -688,10 +717,10 @@ function FullPlaybookPreview({
         <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
           Symptoms &amp; Description
         </h3>
-        {symptomsHtml ? (
-          <div
+        {symptomsRaw ? (
+          <SanitizedHtml
+            html={symptomsRaw}
             className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-            dangerouslySetInnerHTML={{ __html: symptomsHtml }}
           />
         ) : (
           <p className="text-xs text-muted-foreground italic">No symptoms recorded in this version.</p>
@@ -714,7 +743,10 @@ function FullPlaybookPreview({
                     ? String(step.instruction)
                     : '';
               const command = typeof step.command === 'string' ? step.command : '';
-              const imageUrl = typeof step.imageUrl === 'string' ? step.imageUrl : '';
+              const imageUrl =
+                typeof step.imageUrl === 'string' && isSafeMediaUrl(step.imageUrl)
+                  ? step.imageUrl
+                  : '';
               const imageCaption = typeof step.imageCaption === 'string' ? step.imageCaption : '';
 
               return (
@@ -769,9 +801,9 @@ function FullPlaybookPreview({
             })}
           </div>
         ) : rawResolutions ? (
-          <div
+          <SanitizedHtml
+            html={rawResolutions}
             className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-            dangerouslySetInnerHTML={{ __html: cleanHtml(rawResolutions) }}
           />
         ) : (
           <p className="text-xs text-muted-foreground italic">No resolution steps recorded in this version.</p>
@@ -799,9 +831,9 @@ function FullPlaybookPreview({
               ))}
             </ul>
           ) : (
-            <div
+            <SanitizedHtml
+              html={rawCauses}
               className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-              dangerouslySetInnerHTML={{ __html: cleanHtml(rawCauses) }}
             />
           )}
         </div>
@@ -822,9 +854,9 @@ function FullPlaybookPreview({
               ))}
             </ul>
           ) : (
-            <div
+            <SanitizedHtml
+              html={rawWorkarounds}
               className="rounded-lg border bg-card p-3.5 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-              dangerouslySetInnerHTML={{ __html: cleanHtml(rawWorkarounds) }}
             />
           )}
         </div>
@@ -838,9 +870,9 @@ function FullPlaybookPreview({
               <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
                 Escalation
               </h3>
-              <div
+              <SanitizedHtml
+                html={escalation}
                 className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-                dangerouslySetInnerHTML={{ __html: cleanHtml(escalation) }}
               />
             </div>
           )}
@@ -849,9 +881,9 @@ function FullPlaybookPreview({
               <h3 className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
                 Prevention
               </h3>
-              <div
+              <SanitizedHtml
+                html={prevention}
                 className="rounded-lg border bg-card p-3 prose prose-sm max-w-none text-xs leading-relaxed text-foreground dark:prose-invert"
-                dangerouslySetInnerHTML={{ __html: cleanHtml(prevention) }}
               />
             </div>
           )}
@@ -1068,9 +1100,9 @@ function renderDiffContent(key: string, val: unknown, onCopy: (text: string) => 
   if (typeof val === 'string') {
     if (/<[a-z][\s\S]*>/i.test(val)) {
       return (
-        <div
+        <SanitizedHtml
+          html={val}
           className="prose prose-sm max-w-none text-xs leading-relaxed dark:prose-invert"
-          dangerouslySetInnerHTML={{ __html: cleanHtml(val) }}
         />
       );
     }

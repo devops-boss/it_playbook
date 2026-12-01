@@ -3,9 +3,18 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function formatMarkdownToHtml(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
-  let out = raw;
+  let out = escapeHtml(raw);
 
   // Convert markdown bold: **text** -> <strong>text</strong>
   out = out.replace(/\*\*(.+?)\*\*/g, '<strong class="font-bold text-foreground print:text-black">$1</strong>');

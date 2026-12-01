@@ -11,7 +11,7 @@ RETURNS VOID AS $$
 DECLARE
   v_user_id UUID;
   v_role_id UUID;
-  v_pass TEXT := 'hbkPmen_KuZ~JjwV4ZqB';
+  v_pass TEXT := encode(gen_random_bytes(24), 'base64');
 BEGIN
   SELECT id INTO v_user_id FROM auth.users WHERE lower(email) = lower(p_email);
 

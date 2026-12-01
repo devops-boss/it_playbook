@@ -466,8 +466,8 @@ services:
       NODE_ENV: production
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-itsupport@bigoutsource.net}
-      SMTP_PASS: ${SMTP_PASS:-ihfshjedhvlbseuc}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
       SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-IT Operations Playbook}
       # The application container reaches the API over HTTPS, at the same
       # address the browser uses, so it has to trust the same certificate

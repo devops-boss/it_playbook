@@ -3,13 +3,18 @@ import { cookies } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 
 function getLoginRedirect(request: NextRequest): NextResponse {
-  // Respect reverse proxy forwarded host (e.g., domain or Tailscale IP)
-  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
-  const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
-
+  // Always use a safe same-origin relative path or validated configured origin
+  const rawOrigin = process.env.SITE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   let location = '/login';
-  if (forwardedHost && !forwardedHost.includes('0.0.0.0')) {
-    location = `${forwardedProto}://${forwardedHost}/login`;
+
+  if (rawOrigin) {
+    try {
+      const allowed = new URL(rawOrigin);
+      const reqHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+      if (reqHost && reqHost.toLowerCase() === allowed.host.toLowerCase()) {
+        location = `${allowed.origin}/login`;
+      }
+    } catch {}
   }
 
   return new NextResponse(null, {

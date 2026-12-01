@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
     const email = body.email ? String(body.email).trim().toLowerCase() : '';
     const displayName = body.displayName ? String(body.displayName).trim() : '';
     const roleId = body.roleId ? String(body.roleId) : null;
-    const password = body.password ? String(body.password) : 'hbkPmen_KuZ~JjwV4ZqB';
+    const password = body.password ? String(body.password) : crypto.randomBytes(32).toString('base64url');
 
     if (!email || !email.includes('@')) {
       return NextResponse.json(

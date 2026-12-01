@@ -34,7 +34,9 @@ function LoginForm() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const target = params.get('redirectTo');
-      if (target) setRedirectTo(target);
+      if (target && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')) {
+        setRedirectTo(target);
+      }
 
       // Clean up any stale or corrupted session on fresh login visit
       try {

@@ -4,6 +4,21 @@ import { createAdminClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
+function isSafePhotoUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 500_000) return false;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^\/(?!\/)[^\s"'<>]+$/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const user = await getCurrentUser();
@@ -14,8 +29,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { photoUrl } = body;
 
-    if (!photoUrl || typeof photoUrl !== 'string') {
-      return NextResponse.json({ error: 'photoUrl is required' }, { status: 400 });
+    if (!photoUrl || typeof photoUrl !== 'string' || !isSafePhotoUrl(photoUrl)) {
+      return NextResponse.json({ error: 'Invalid photoUrl format' }, { status: 400 });
     }
 
     const admin = createAdminClient();

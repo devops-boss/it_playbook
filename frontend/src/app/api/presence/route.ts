@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -12,13 +12,17 @@ function getActiveCutoff(): string {
 
 export async function GET() {
   try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, users: [], error: 'Unauthorized' }, { status: 401 });
+    }
+
     const admin = createAdminClient();
     const serverClient = createClient();
     const cutoff = getActiveCutoff();
 
     let rows: any[] | null = null;
 
-    // Try admin client first, then server client
     try {
       const { data, error } = await admin
         .from('pb_user_presence')
@@ -57,64 +61,32 @@ export async function GET() {
     return NextResponse.json({ success: true, users });
   } catch (err: any) {
     console.error('[API Presence GET Error]:', err);
-    return NextResponse.json({ success: false, users: [], error: err?.message });
+    return NextResponse.json({ success: false, users: [], error: 'Failed to load presence' }, { status: 500 });
   }
 }
 
-export async function POST(request: NextRequest) {
+export async function POST() {
   try {
-    let body: any = {};
-    try {
-      body = await request.json();
-    } catch {
-      // Body may be empty
-    }
-
-    // Resolve user: try getCurrentUser(), then fallback to supabase.auth.getUser(), then body
-    let userId = body.userId;
-    let userEmail = body.email;
-    let displayName = body.displayName;
-    let role = body.role || 'IT Support';
-    let photoUrl = body.photoUrl || null;
-
-    try {
-      const user = await getCurrentUser();
-      if (user) {
-        userId = userId || user.id;
-        userEmail = userEmail || user.email;
-        displayName = displayName || user.displayName;
-        if (user.roleNames && user.roleNames.length > 0) {
-          role = user.roleNames[0];
-        } else if (user.isSuperAdmin) {
-          role = 'Super Admin';
-        }
-        photoUrl = photoUrl || user.photoUrl;
-      }
-    } catch {
-      // Fallback: raw auth check
-      try {
-        const serverClient = createClient();
-        const { data } = await serverClient.auth.getUser();
-        if (data?.user) {
-          userId = userId || data.user.id;
-          userEmail = userEmail || data.user.email;
-          displayName = displayName || data.user.user_metadata?.display_name;
-        }
-      } catch {}
-    }
-
-    // Must have at least user identifier
-    if (!userId && !userEmail) {
+    const user = await getCurrentUser();
+    if (!user) {
       return NextResponse.json({ error: 'Unauthorized: No active user session' }, { status: 401 });
     }
 
-    userId = String(userId || userEmail);
-    displayName = displayName || (userEmail ? userEmail.split('@')[0] : 'User');
+    // Derive identity strictly from verified server session (never trust request body)
+    const userId = user.id;
+    const userEmail = user.email ?? null;
+    const displayName = user.displayName || (userEmail ? userEmail.split('@')[0] : 'User');
+    const role =
+      user.roleNames && user.roleNames.length > 0
+        ? user.roleNames[0]
+        : user.isSuperAdmin
+          ? 'Super Admin'
+          : 'IT Support';
+    const photoUrl = user.photoUrl || null;
 
     const admin = createAdminClient();
     const serverClient = createClient();
 
-    // 1. Try calling the RPC record_presence_heartbeat (admin client or server client)
     const rpcPayload = {
       p_user_id: userId,
       p_display_name: displayName,
@@ -137,7 +109,6 @@ export async function POST(request: NextRequest) {
       }
     } catch {}
 
-    // 2. Direct database table upsert fallback
     const presenceRecord = {
       user_id: userId,
       display_name: displayName,
@@ -164,7 +135,6 @@ export async function POST(request: NextRequest) {
       } catch {}
     }
 
-    // 3. Query all users active within 5 minutes
     const cutoff = getActiveCutoff();
     let rows: any[] | null = null;
 
@@ -207,34 +177,26 @@ export async function POST(request: NextRequest) {
   } catch (err: any) {
     console.error('[API Presence POST Error]:', err);
     return NextResponse.json(
-      { success: false, error: err?.message || 'Presence update failed', users: [] },
+      { success: false, error: 'Presence update failed', users: [] },
       { status: 500 },
     );
   }
 }
 
-export async function DELETE(request: NextRequest) {
+export async function DELETE() {
   try {
-    let body: any = {};
-    try {
-      body = await request.json();
-    } catch {}
-
-    let userId = body.userId;
-    try {
-      const user = await getCurrentUser();
-      if (user) userId = user.id;
-    } catch {}
-
-    if (userId) {
-      const admin = createAdminClient();
-      const serverClient = createClient();
-      try { await admin.from('pb_user_presence').delete().eq('user_id', String(userId)); } catch {}
-      try { await serverClient.from('pb_user_presence').delete().eq('user_id', String(userId)); } catch {}
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+
+    const admin = createAdminClient();
+    const serverClient = createClient();
+    try { await admin.from('pb_user_presence').delete().eq('user_id', user.id); } catch {}
+    try { await serverClient.from('pb_user_presence').delete().eq('user_id', user.id); } catch {}
 
     return NextResponse.json({ success: true });
   } catch {
-    return NextResponse.json({ success: false });
+    return NextResponse.json({ success: false }, { status: 500 });
   }
 }
