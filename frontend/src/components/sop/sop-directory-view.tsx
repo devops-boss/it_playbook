@@ -126,7 +126,7 @@ export function SopDirectoryView({
               </Link>
               <span className="text-muted-foreground/40">&bull;</span>
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-2xs">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 shadow-2xs">
                   <IconBook2 className="h-4 w-4" />
                 </span>
                 <h1 className="text-base font-bold tracking-tight text-foreground">
@@ -134,7 +134,7 @@ export function SopDirectoryView({
                 </h1>
                 <Badge
                   variant="outline"
-                  className="text-xs font-mono font-bold text-indigo-600 border-indigo-500/30 bg-indigo-500/10"
+                  className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400 border-blue-500/30 bg-blue-500/10"
                 >
                   {playbooks.length} Total
                 </Badge>
@@ -272,3 +272,4 @@ export function SopDirectoryView({
     </div>
   );
 }
+

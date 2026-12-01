@@ -479,9 +479,9 @@ export function HomeDashboard({
                 {showSopCard && (
                   <Link
                     href="/sop"
-                    className="group flex items-center gap-3 rounded-xl border border-indigo-500/40 bg-indigo-500/5 p-3 shadow-2xs card-hover hover:border-indigo-500 hover:bg-indigo-500/10 transition-all"
+                    className="group flex items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-2xs card-hover hover:border-blue-500/40 hover:bg-blue-500/[0.03] transition-all"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs bg-indigo-600">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 shadow-2xs">
                       <IconBook2 className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -489,22 +489,19 @@ export function HomeDashboard({
                         <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
                           Documentation &amp; SOP Setup Guides
                         </span>
-                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono font-semibold border-indigo-500/40 text-indigo-600 bg-indigo-500/10">
+                        <Badge variant="outline" className="h-4 px-1 text-[9px] font-mono font-semibold border-blue-500/30 text-blue-600 dark:text-blue-400 bg-blue-500/10">
                           SOP
-                        </Badge>
-                        <Badge variant="default" className="h-4 px-1.5 text-[9px] font-semibold bg-indigo-600 text-white">
-                          Guides
                         </Badge>
                       </span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                        <span className={cn('font-medium', documentationPlaybooks.length > 0 ? 'text-indigo-600 font-semibold' : 'text-muted-foreground/60')}>
+                        <span className={cn('font-medium', documentationPlaybooks.length > 0 ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-muted-foreground/60')}>
                           {documentationPlaybooks.length} {documentationPlaybooks.length === 1 ? 'guide' : 'guides'}
                         </span>
                         <span>&bull;</span>
                         <span className="truncate">All Documentation &amp; SOPs</span>
                       </span>
                     </span>
-                    <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-indigo-600" />
+                    <IconArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-blue-500" />
                   </Link>
                 )}
 
