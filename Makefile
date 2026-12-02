@@ -143,6 +143,14 @@ psql: ## Open a psql shell on the database
 test: ## Run the backend test suite
 	@./scripts/test.sh
 
+.PHONY: dast
+dast: ## Run non-destructive DAST & security verification checks against running instance
+	@./scripts/dast-check.sh
+
+.PHONY: dast-zap
+dast-zap: ## Run DAST checks + OWASP ZAP Baseline scan via Docker
+	@./scripts/dast-check.sh --zap
+
 .PHONY: test-foundation
 test-foundation: ## Run Section 4 foundation acceptance tests
 	@powershell -Command "Get-Content backend\tests\section4_test.sql | docker compose exec -T db psql -U supabase_admin -d postgres"
