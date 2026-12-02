@@ -3,9 +3,13 @@
 # BOS Playbook - Safe DAST & Security Verification Suite
 #
 # Usage:
-#   ./scripts/dast-check.sh [--url https://playbook.bigoutsource.biz] [--zap]
+#   ./scripts/dast-check.sh [--url https://127.0.0.1] [--zap] [--insecure]
 #
-# Runs non-destructive dynamic security checks against a running instance:
+# By default, targets the local nginx HTTPS listener (https://127.0.0.1 with -k)
+# while preserving the configured DOMAIN Host header so reverse proxies /
+# corporate webproxies do not intercept the scan.
+#
+# Runs non-destructive dynamic security checks:
 #   1. Security response headers (HSTS, CSP, X-Frame-Options, nosniff, etc.)
 #   2. Unauthenticated route & API gate checks (must return 307/401/403)
 #   3. Anon PostgREST RPC & table lockout verification (using .env ANON_KEY)
@@ -19,6 +23,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
 BASE_URL="${DAST_URL:-}"
+HOST_HEADER=""
 RUN_ZAP=false
 INSECURE_FLAG=""
 
@@ -37,7 +42,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,18p' "$0"
       exit 0
       ;;
     *)
@@ -47,15 +52,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$BASE_URL" && -f ".env" ]]; then
+DOMAIN=""
+if [[ -f ".env" ]]; then
   DOMAIN="$(grep -E '^DOMAIN=' .env | head -n1 | cut -d= -f2- | tr -d '"\r' || true)"
+fi
+
+if [[ -z "$BASE_URL" ]]; then
+  BASE_URL="https://127.0.0.1"
+  INSECURE_FLAG="-k"
   if [[ -n "$DOMAIN" ]]; then
-    BASE_URL="https://${DOMAIN}"
+    HOST_HEADER="$DOMAIN"
   fi
 fi
 
-BASE_URL="${BASE_URL:-https://127.0.0.1}"
 BASE_URL="${BASE_URL%/}"
+
+CURL_HOST_ARGS=()
+if [[ -n "$HOST_HEADER" ]]; then
+  CURL_HOST_ARGS=(-H "Host: ${HOST_HEADER}")
+fi
 
 PASS=0
 FAIL=0
@@ -79,10 +94,10 @@ check_status() {
   local code
 
   if [[ -n "$body" ]]; then
-    code="$(curl $INSECURE_FLAG -sS -o /dev/null -w '%{http_code}' -X "$method" \
+    code="$(curl $INSECURE_FLAG "${CURL_HOST_ARGS[@]}" -sS -o /dev/null -w '%{http_code}' -X "$method" \
       -H 'Content-Type: application/json' -d "$body" "${BASE_URL}${path}" || echo "000")"
   else
-    code="$(curl $INSECURE_FLAG -sS -o /dev/null -w '%{http_code}' -X "$method" "${BASE_URL}${path}" || echo "000")"
+    code="$(curl $INSECURE_FLAG "${CURL_HOST_ARGS[@]}" -sS -o /dev/null -w '%{http_code}' -X "$method" "${BASE_URL}${path}" || echo "000")"
   fi
 
   if [[ "$code" =~ ^($expected_regex)$ ]]; then
@@ -94,12 +109,12 @@ check_status() {
 
 echo "=========================================="
 echo " BOS Playbook DAST Verification"
-echo " Target: $BASE_URL"
+echo " Target: $BASE_URL ${HOST_HEADER:+(Host: $HOST_HEADER)}"
 echo "=========================================="
 
 echo ""
 echo "[1/4] Security Headers Check (/login)"
-HEADERS="$(curl $INSECURE_FLAG -sSI "${BASE_URL}/login" | tr -d '\r' || true)"
+HEADERS="$(curl $INSECURE_FLAG "${CURL_HOST_ARGS[@]}" -sSI "${BASE_URL}/login" | tr -d '\r' || true)"
 if [[ -z "$HEADERS" ]]; then
   fail "Unable to fetch headers from ${BASE_URL}/login"
 else
@@ -146,7 +161,7 @@ else
     "/rest/v1/rpc/admin_update_user" \
     "/rest/v1/rpc/delete_user_account" \
     "/rest/v1/rpc/ensure_authenticated_user"; do
-    code="$(curl $INSECURE_FLAG -sS -o /dev/null -w '%{http_code}' -X POST \
+    code="$(curl $INSECURE_FLAG "${CURL_HOST_ARGS[@]}" -sS -o /dev/null -w '%{http_code}' -X POST \
       -H "apikey: $ANON_KEY" \
       -H "Authorization: Bearer $ANON_KEY" \
       -H "Content-Type: application/json" \
@@ -159,7 +174,7 @@ else
     fi
   done
 
-  code="$(curl $INSECURE_FLAG -sS -o /dev/null -w '%{http_code}' \
+  code="$(curl $INSECURE_FLAG "${CURL_HOST_ARGS[@]}" -sS -o /dev/null -w '%{http_code}' \
     -H "apikey: $ANON_KEY" \
     -H "Authorization: Bearer $ANON_KEY" \
     "${BASE_URL}/rest/v1/pb_user_presence?select=email" || echo "000")"
@@ -182,7 +197,7 @@ fi
 if [[ "$RUN_ZAP" == "true" ]]; then
   echo ""
   echo "[ZAP] Running OWASP ZAP Baseline Scan..."
-  docker run --rm -t -v "$PROJECT_ROOT:/zap/wrk/:rw" \
+  docker run --rm -t --network host -v "$PROJECT_ROOT:/zap/wrk/:rw" \
     ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
     -t "$BASE_URL" \
     -r zap-dast-report.html || true
