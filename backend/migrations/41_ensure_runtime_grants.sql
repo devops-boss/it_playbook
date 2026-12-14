@@ -1,11 +1,26 @@
 -- ============================================================================
 -- 41_ensure_runtime_grants.sql
 -- Guarantee runtime schema, table, sequence, and helper RPC privileges for
--- authenticated and service roles after security hardening while keeping
+-- PostgREST (authenticator), authenticated, and service roles while keeping
 -- anon table/sequence access and public schema CREATE locked down.
 -- ============================================================================
 
 GRANT USAGE ON SCHEMA public TO postgres, supabase_admin, service_role, service, authenticator, authenticated, anon;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'extensions') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA extensions TO postgres, supabase_admin, service_role, service, authenticator, authenticated, anon';
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator') THEN
+    ALTER ROLE authenticator WITH LOGIN;
+    GRANT anon, authenticated, service_role, service TO authenticator;
+  END IF;
+END $$;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;

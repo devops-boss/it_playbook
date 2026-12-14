@@ -69,12 +69,29 @@ until docker compose exec -T db pg_isready -U postgres -h localhost >/dev/null 2
   sleep 2
 done
 
-# Ensure public schema permissions are properly scoped for service and authenticated roles
-docker compose exec -T db psql -U postgres -d postgres -c "
+# Sync authenticator role password with POSTGRES_PASSWORD and ensure schema/table privileges
+docker compose exec -T db sh -c 'psql -U "${POSTGRES_USER:-supabase_admin}" -d "${POSTGRES_DB:-postgres}" -v pgpass="$POSTGRES_PASSWORD"' <<'EOSQL' || true
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', rolname, :'pgpass')
+FROM pg_roles
+WHERE rolname IN ('authenticator', 'supabase_auth_admin', 'supabase_storage_admin')
+\gexec
+EOSQL
+
+# Ensure public & extensions schema permissions are properly scoped for PostgREST, service, and authenticated roles
+docker compose exec -T db psql -U supabase_admin -d postgres -c "
   ALTER SCHEMA public OWNER TO postgres;
   GRANT ALL ON SCHEMA public TO postgres, supabase_admin, service_role, service;
   GRANT USAGE ON SCHEMA public TO authenticator, authenticated, anon;
   REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;
+  DO \$\$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'extensions') THEN
+      EXECUTE 'GRANT USAGE ON SCHEMA extensions TO postgres, supabase_admin, service_role, service, authenticator, authenticated, anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator') THEN
+      EXECUTE 'GRANT anon, authenticated, service_role, service TO authenticator';
+    END IF;
+  END \$\$;
   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
   GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres, supabase_admin, service_role, service;
@@ -93,7 +110,7 @@ docker compose exec -T db psql -U postgres -d postgres -c "
       EXECUTE 'ALTER TABLE pb_user_profiles DROP CONSTRAINT IF EXISTS ' || quote_ident(r.conname) || ';';
     END LOOP;
   END \$\$;
-" 2>/dev/null || true
+" || true
 
 docker compose exec -T db psql -U supabase_admin -d postgres -c "
   ALTER TABLE pb_user_profiles DROP CONSTRAINT IF EXISTS pb_user_profiles_role_check;
@@ -170,12 +187,34 @@ echo "=========================================="
 docker compose build frontend || DOCKER_BUILDKIT=0 docker compose build frontend
 
 echo "=========================================="
-echo " [5/5] Starting all services & restarting frontend..."
+echo " [5/5] Starting all services & restarting frontend/rest/kong/nginx..."
 echo "=========================================="
 docker compose up -d
-docker compose up -d --force-recreate frontend
-docker compose exec -T db psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload schema';" >/dev/null 2>&1 || true
-docker compose restart frontend nginx
+docker compose up -d --force-recreate rest frontend
+docker compose exec -T db psql -U supabase_admin -d postgres -c "NOTIFY pgrst, 'reload schema';" >/dev/null 2>&1 || true
+docker compose restart kong nginx
+
+echo "Waiting for PostgREST schema cache..."
+REST_OK=0
+for i in $(seq 1 12); do
+  if docker compose exec -T frontend node -e "
+    fetch('http://kong:8000/rest/v1/', {
+      headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }
+    }).then(async (r) => {
+      const t = await r.text();
+      if (r.status >= 500 || t.includes('PGRST002')) process.exit(1);
+    }).catch(() => process.exit(1));
+  " >/dev/null 2>&1; then
+    REST_OK=1
+    break
+  fi
+  sleep 2
+done
+
+if [ "$REST_OK" -ne 1 ]; then
+  echo "WARNING: PostgREST schema cache probe did not pass. Recent bos-rest logs:"
+  docker compose logs --tail=50 rest || true
+fi
 
 echo ""
 echo "=========================================="

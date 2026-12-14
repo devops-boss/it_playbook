@@ -37,6 +37,15 @@ function isAuthError(err: unknown): boolean {
   );
 }
 
+function isSchemaCacheWarming(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: string; message?: string };
+  return (
+    record.code === 'PGRST002' ||
+    (record.message ?? '').toLowerCase().includes('schema cache')
+  );
+}
+
 /**
  * Load the signed-in user together with their roles, permissions and the
  * accounts they can reach.
@@ -69,19 +78,29 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   if (!user) return null;
 
-  let [rolesResult, permResult, accountResult, profileResult] = await Promise.all([
-    supabase
-      .from('pb_user_roles')
-      .select('role_id, pb_roles!inner(name, is_system)')
-      .eq('user_id', user.id),
-    supabase.from('pb_role_permissions').select('role_id, permission_name, allowed, account_id'),
-    supabase.from('pb_user_accounts').select('account_id').eq('user_id', user.id),
-    supabase.from('pb_user_profiles').select('*').eq('id', user.id).maybeSingle(),
-  ]);
+  const loadUserScopedQueries = () =>
+    Promise.all([
+      supabase
+        .from('pb_user_roles')
+        .select('role_id, pb_roles!inner(name, is_system)')
+        .eq('user_id', user.id),
+      supabase.from('pb_role_permissions').select('role_id, permission_name, allowed, account_id'),
+      supabase.from('pb_user_accounts').select('account_id').eq('user_id', user.id),
+      supabase.from('pb_user_profiles').select('*').eq('id', user.id).maybeSingle(),
+    ]);
+
+  let [rolesResult, permResult, accountResult, profileResult] = await loadUserScopedQueries();
+  let queryResults = [rolesResult, permResult, accountResult, profileResult];
+
+  // Brief retry if PostgREST is still warming its schema cache right after restart
+  if (queryResults.some((r) => isSchemaCacheWarming(r.error))) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    [rolesResult, permResult, accountResult, profileResult] = await loadUserScopedQueries();
+    queryResults = [rolesResult, permResult, accountResult, profileResult];
+  }
 
   // If the session token is rejected by PostgREST (expired/invalid JWT), treat as unauthenticated
   // so the caller redirects to /login instead of crashing the root layout.
-  let queryResults = [rolesResult, permResult, accountResult, profileResult];
   if (queryResults.some((r) => isAuthError(r.error))) {
     return null;
   }
