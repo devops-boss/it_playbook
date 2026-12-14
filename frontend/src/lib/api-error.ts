@@ -41,12 +41,19 @@ export class UpstreamError extends Error {
  * so an ordinary programming mistake is still reported as itself.
  */
 export function toUpstreamError(error: unknown): Error {
-  const message =
+  const errObj = error && typeof error === 'object' ? (error as { message?: unknown; code?: unknown }) : null;
+  const rawMessage =
     error instanceof Error
       ? error.message
       : typeof error === 'string'
         ? error
-        : String(error);
+        : typeof errObj?.message === 'string'
+          ? errObj.message
+          : String(error);
+  const message =
+    typeof errObj?.code === 'string' && errObj.code && !rawMessage.includes(errObj.code)
+      ? `${errObj.code}: ${rawMessage}`
+      : rawMessage;
 
   const lower = message.toLowerCase();
 

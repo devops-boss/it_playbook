@@ -75,6 +75,11 @@ docker compose exec -T db psql -U postgres -d postgres -c "
   GRANT ALL ON SCHEMA public TO postgres, supabase_admin, service_role, service;
   GRANT USAGE ON SCHEMA public TO authenticator, authenticated, anon;
   REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+  GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres, supabase_admin, service_role, service;
+  GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO postgres, supabase_admin, service_role, service;
+  GRANT ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public TO postgres, supabase_admin, service_role, service;
   ALTER TABLE pb_user_profiles DROP CONSTRAINT IF EXISTS pb_user_profiles_role_check;
   ALTER TABLE pb_config_history ADD COLUMN IF NOT EXISTS table_name TEXT, ADD COLUMN IF NOT EXISTS record_id UUID, ADD COLUMN IF NOT EXISTS changed_by UUID, ADD COLUMN IF NOT EXISTS old_data JSONB, ADD COLUMN IF NOT EXISTS new_data JSONB;
   ALTER TABLE pb_config_history ALTER COLUMN config_type DROP NOT NULL;

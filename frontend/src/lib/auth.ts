@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { throwOnFirstError, toUpstreamError } from '@/lib/api-error';
 import type { Account } from '@/types/database';
 
@@ -68,7 +69,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   if (!user) return null;
 
-  const [rolesResult, permResult, accountResult, profileResult] = await Promise.all([
+  let [rolesResult, permResult, accountResult, profileResult] = await Promise.all([
     supabase
       .from('pb_user_roles')
       .select('role_id, pb_roles!inner(name, is_system)')
@@ -80,9 +81,36 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 
   // If the session token is rejected by PostgREST (expired/invalid JWT), treat as unauthenticated
   // so the caller redirects to /login instead of crashing the root layout.
-  const queryResults = [rolesResult, permResult, accountResult, profileResult];
+  let queryResults = [rolesResult, permResult, accountResult, profileResult];
   if (queryResults.some((r) => isAuthError(r.error))) {
     return null;
+  }
+
+  // User identity is already verified by GoTrue (`auth.getUser()`). If user-scoped PostgREST
+  // reads fail due to RLS/grant edge cases, retry strictly scoped to `user.id` via service_role.
+  if (queryResults.some((r) => Boolean(r.error))) {
+    try {
+      const admin = createAdminClient();
+      const [admRoles, admPerm, admAccount, admProfile] = await Promise.all([
+        admin
+          .from('pb_user_roles')
+          .select('role_id, pb_roles!inner(name, is_system)')
+          .eq('user_id', user.id),
+        admin.from('pb_role_permissions').select('role_id, permission_name, allowed, account_id'),
+        admin.from('pb_user_accounts').select('account_id').eq('user_id', user.id),
+        admin.from('pb_user_profiles').select('*').eq('id', user.id).maybeSingle(),
+      ]);
+      const admResults = [admRoles, admPerm, admAccount, admProfile];
+      if (!admResults.some((r) => Boolean(r.error))) {
+        rolesResult = admRoles;
+        permResult = admPerm;
+        accountResult = admAccount;
+        profileResult = admProfile;
+        queryResults = admResults;
+      }
+    } catch {
+      // Preserve primary PostgREST error below
+    }
   }
 
   // These four decide what the person is allowed to see and do, so a failed

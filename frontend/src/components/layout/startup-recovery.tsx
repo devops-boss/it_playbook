@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 interface StartupRecoveryProps {
   title?: string;
   body?: string;
+  detail?: string;
   onRetry?: () => void;
 }
 
@@ -19,6 +20,7 @@ export function StartupRecovery({
   title = 'Unable to load your workspace',
   body =
     'A temporary error occurred while verifying your session or loading application data. Try refreshing the page, or sign in again.',
+  detail,
   onRetry,
 }: StartupRecoveryProps) {
   return (
@@ -30,6 +32,11 @@ export function StartupRecovery({
 
         <h1 className="text-base font-semibold tracking-tight text-foreground">{title}</h1>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{body}</p>
+        {detail && (
+          <p className="mt-2 rounded border border-border/60 bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground break-words">
+            {detail}
+          </p>
+        )}
 
         <div className="mt-6 flex items-center justify-center gap-2">
           <Button

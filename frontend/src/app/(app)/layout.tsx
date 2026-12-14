@@ -17,13 +17,21 @@ export const revalidate = 0;
  * loaded here from the database, so the navigation, filters and facets all
  * reflect live configuration with no code changes.
  */
+function toSafeDiagnostic(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+  return raw
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted-token]')
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-uri]')
+    .slice(0, 140);
+}
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   let user = null;
   try {
     user = await getCurrentUser();
   } catch (err) {
     console.error('[AppLayout] Failed to load current user:', err);
-    return <StartupRecovery />;
+    return <StartupRecovery detail={toSafeDiagnostic(err)} />;
   }
 
   if (!user) redirect('/login');

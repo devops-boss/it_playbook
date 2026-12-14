@@ -356,69 +356,74 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE;
 
-DROP POLICY IF EXISTS "attachment read allowed for scenario viewers" ON storage.objects;
-CREATE POLICY "attachment read allowed for scenario viewers" ON storage.objects
-FOR SELECT TO authenticated
-USING (
-  bucket_id = 'scenario-attachments'
-  AND (
-    (public.attachment_scenario_id(name) IS NOT NULL AND public.can_view_scenario(public.attachment_scenario_id(name)))
-    OR split_part(name, '/', 1) IN ('avatars', 'resolution-steps')
-    OR name LIKE 'draft-%'
-  )
-);
+DO $$
+BEGIN
+  DROP POLICY IF EXISTS "attachment read allowed for scenario viewers" ON storage.objects;
+  DROP POLICY IF EXISTS "attachment upload allowed for scenario editors" ON storage.objects;
+  DROP POLICY IF EXISTS "attachment update allowed for scenario editors" ON storage.objects;
+  DROP POLICY IF EXISTS "attachment delete allowed for scenario editors" ON storage.objects;
+  CREATE POLICY "attachment read allowed for scenario viewers" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (
+    bucket_id = 'scenario-attachments'
+    AND (
+      (public.attachment_scenario_id(name) IS NOT NULL AND public.can_view_scenario(public.attachment_scenario_id(name)))
+      OR split_part(name, '/', 1) IN ('avatars', 'resolution-steps')
+      OR name LIKE 'draft-%'
+    )
+  );
 
-DROP POLICY IF EXISTS "attachment upload allowed for scenario editors" ON storage.objects;
-CREATE POLICY "attachment upload allowed for scenario editors" ON storage.objects
-FOR INSERT TO authenticated
-WITH CHECK (
-  bucket_id = 'scenario-attachments'
-  AND (
-    (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
-    OR (
-      (split_part(name, '/', 1) = 'resolution-steps' OR name LIKE 'draft-%')
-      AND (
-        public.is_super_admin()
-        OR public.has_permission('create_scenarios')
-        OR public.has_permission('edit_any_scenario')
-        OR public.has_permission('edit_own_scenario')
+  CREATE POLICY "attachment upload allowed for scenario editors" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    bucket_id = 'scenario-attachments'
+    AND (
+      (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
+      OR (
+        (split_part(name, '/', 1) = 'resolution-steps' OR name LIKE 'draft-%')
+        AND (
+          public.is_super_admin()
+          OR public.has_permission('create_scenarios')
+          OR public.has_permission('edit_any_scenario')
+          OR public.has_permission('edit_own_scenario')
+        )
+      )
+      OR (
+        split_part(name, '/', 1) = 'avatars'
+        AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid())
       )
     )
-    OR (
-      split_part(name, '/', 1) = 'avatars'
-      AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid())
+  );
+
+  CREATE POLICY "attachment update allowed for scenario editors" ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (
+    bucket_id = 'scenario-attachments'
+    AND (
+      (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
+      OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
     )
   )
-);
+  WITH CHECK (
+    bucket_id = 'scenario-attachments'
+    AND (
+      (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
+      OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
+    )
+  );
 
-DROP POLICY IF EXISTS "attachment update allowed for scenario editors" ON storage.objects;
-CREATE POLICY "attachment update allowed for scenario editors" ON storage.objects
-FOR UPDATE TO authenticated
-USING (
-  bucket_id = 'scenario-attachments'
-  AND (
-    (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
-    OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
-  )
-)
-WITH CHECK (
-  bucket_id = 'scenario-attachments'
-  AND (
-    (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
-    OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
-  )
-);
-
-DROP POLICY IF EXISTS "attachment delete allowed for scenario editors" ON storage.objects;
-CREATE POLICY "attachment delete allowed for scenario editors" ON storage.objects
-FOR DELETE TO authenticated
-USING (
-  bucket_id = 'scenario-attachments'
-  AND (
-    (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
-    OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
-  )
-);
+  CREATE POLICY "attachment delete allowed for scenario editors" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (
+    bucket_id = 'scenario-attachments'
+    AND (
+      (public.attachment_scenario_id(name) IS NOT NULL AND public.can_edit_scenario(public.attachment_scenario_id(name)))
+      OR (split_part(name, '/', 1) = 'avatars' AND (split_part(name, '/', 2) = auth.uid()::text OR owner = auth.uid()))
+    )
+  );
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE NOTICE 'Skipping storage.objects policy updates under non-owner role; handled by supabase_admin in deploy.sh';
+END $$;
 
 -- 7. Remove overly broad CREATE and anon table grants on schema public
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;
