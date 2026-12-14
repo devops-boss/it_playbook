@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
+import { StartupRecovery } from '@/components/layout/startup-recovery';
 import { getAccessibleAccounts, getCurrentUser } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -17,7 +18,14 @@ export const revalidate = 0;
  * reflect live configuration with no code changes.
  */
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const user = await getCurrentUser();
+  let user = null;
+  try {
+    user = await getCurrentUser();
+  } catch (err) {
+    console.error('[AppLayout] Failed to load current user:', err);
+    return <StartupRecovery />;
+  }
+
   if (!user) redirect('/login');
 
   // Guarantee accounts, EDR/ESET categories, and permissions exist

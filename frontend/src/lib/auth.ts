@@ -22,6 +22,20 @@ export interface CurrentUser {
   roleNames: string[];
 }
 
+function isAuthError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: string; status?: number; message?: string };
+  if (record.status === 401) return true;
+  if (record.code === 'PGRST301' || record.code === 'PGRST302') return true;
+  const msg = (record.message ?? '').toLowerCase();
+  return (
+    msg.includes('jwt') ||
+    msg.includes('invalid token') ||
+    msg.includes('token is expired') ||
+    msg.includes('not authenticated')
+  );
+}
+
 /**
  * Load the signed-in user together with their roles, permissions and the
  * accounts they can reach.
@@ -32,9 +46,25 @@ export interface CurrentUser {
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   const supabase = createClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let user = null;
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (error) {
+      const status = (error as { status?: number }).status;
+      // Treat missing/expired/invalid sessions (4xx or AuthSessionMissingError) as signed out.
+      if (!status || (status >= 400 && status < 500) || isAuthError(error)) {
+        return null;
+      }
+      throw toUpstreamError(error);
+    }
+    user = data?.user ?? null;
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    if ((status && status >= 400 && status < 500) || isAuthError(err)) {
+      return null;
+    }
+    throw err;
+  }
 
   if (!user) return null;
 
@@ -48,9 +78,16 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     supabase.from('pb_user_profiles').select('*').eq('id', user.id).maybeSingle(),
   ]);
 
+  // If the session token is rejected by PostgREST (expired/invalid JWT), treat as unauthenticated
+  // so the caller redirects to /login instead of crashing the root layout.
+  const queryResults = [rolesResult, permResult, accountResult, profileResult];
+  if (queryResults.some((r) => isAuthError(r.error))) {
+    return null;
+  }
+
   // These four decide what the person is allowed to see and do, so a failed
   // read must not be mistaken for "no roles" and "no permissions".
-  throwOnFirstError([rolesResult, permResult, accountResult, profileResult]);
+  throwOnFirstError(queryResults);
 
   const rolesRows = rolesResult.data ?? [];
   const permRows = permResult.data ?? [];

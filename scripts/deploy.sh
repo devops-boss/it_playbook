@@ -73,7 +73,7 @@ done
 docker compose exec -T db psql -U postgres -d postgres -c "
   ALTER SCHEMA public OWNER TO postgres;
   GRANT ALL ON SCHEMA public TO postgres, supabase_admin, service_role, service;
-  GRANT USAGE ON SCHEMA public TO authenticated, anon;
+  GRANT USAGE ON SCHEMA public TO authenticator, authenticated, anon;
   REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated;
   ALTER TABLE pb_user_profiles DROP CONSTRAINT IF EXISTS pb_user_profiles_role_check;
   ALTER TABLE pb_config_history ADD COLUMN IF NOT EXISTS table_name TEXT, ADD COLUMN IF NOT EXISTS record_id UUID, ADD COLUMN IF NOT EXISTS changed_by UUID, ADD COLUMN IF NOT EXISTS old_data JSONB, ADD COLUMN IF NOT EXISTS new_data JSONB;
@@ -167,7 +167,9 @@ docker compose build frontend || DOCKER_BUILDKIT=0 docker compose build frontend
 echo "=========================================="
 echo " [5/5] Starting all services & restarting frontend..."
 echo "=========================================="
+docker compose up -d
 docker compose up -d --force-recreate frontend
+docker compose exec -T db psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload schema';" >/dev/null 2>&1 || true
 docker compose restart frontend nginx
 
 echo ""
